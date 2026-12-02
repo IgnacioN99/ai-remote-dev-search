@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.4
+framework_version: 1.0.5
 ---
 
 # Cover Letter Templates and Tailoring Guide
@@ -146,6 +146,9 @@ Escape these wherever they appear in body text:
 - Percent: `\%` ("grew revenue 30\%") - unescaped, it does **not** fail: everything after the `%` on that line is silently eaten as a LaTeX comment
 - Dollar: `\$`, hash: `\#`, underscore: `\_`
 - Tilde: `\textasciitilde{}`, caret: `\textasciicircum{}`, backslash: `\textbackslash{}`
+
+### Stack gaps
+When the posting's core language is not in the profile, spend one sentence on it following `03-writing-style.md`'s Stack-gap framing.
 
 ### Non-English Cover Letters
 - Same template structure, just write content in the posting's language

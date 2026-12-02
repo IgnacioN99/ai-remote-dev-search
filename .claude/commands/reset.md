@@ -212,7 +212,7 @@ Wait for the user's response.
 | `**Weak match areas:**` | `[SKILLS_YOU_LACK]` |
 | `**Strong:**` (Experience Match) | `[YOUR_DIRECT_EXPERIENCE_DOMAINS]` |
 | `**Moderate:**` (Experience Match) | `[YOUR_ADJACENT_EXPERIENCE]` |
-| `**Entry-level:**` (Experience Match) | `[ROLES_WITH_LIMITED_EXPERIENCE]` |
+| `**Entry-level:**` (Experience Match) | `[FUNCTIONS_WITH_LIMITED_EXPERIENCE]` |
 | the three `**Career goals:**` bullets | `[YOUR_CAREER_GOAL_1]`, `[YOUR_CAREER_GOAL_2]`, `[YOUR_CAREER_GOAL_3]` |
 | `- Tasks that energize:` | `[YOUR_ENERGIZING_TASKS]` |
 | `- Tasks that drain:` | `[YOUR_DRAINING_TASKS]` |

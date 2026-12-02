@@ -67,6 +67,22 @@ per-file diff commands.
 
 ### Changed
 
+- **A programming-language / tech-stack difference is a bounded, honest gap for developer
+  roles.** `04-job-evaluation.md` (1.4.0) scores the engineering capabilities a role needs:
+  a core language not in the profile costs at most one band, is recorded as an honest gap
+  and is never a Fundamental mismatch, and the Language Gate covers human (spoken/written)
+  languages only. `/rank` persists an optional `stack_gap` into `seen_jobs.json` and shows
+  it; `/scrape` never rates a language-only difference Low and queries by function title.
+  `tools/prime_job.py` matches skills by whole token (Java no longer matches JavaScript) and
+  labels the gap row "Not in profile". `tools/gate_application.py` replaces the fixed
+  "Golang architect" / "Senior Rust" patterns with a profile-relative **Stack Claim
+  Grounding** check over the CV and cover letter (human review, never a hard failure).
+  New Stack-gap framing in `03-writing-style.md` (1.3.0), pointers in
+  `06-cover-letter-templates.md` (1.0.5) and `/apply`, a literal-language-keyword cutting
+  exemption in `05-cv-templates.md` (1.4.8), and stack-experience answer patterns in
+  `08-application-forms.md` (1.2.0) and `07-interview-prep.md` (1.0.2). If you keep
+  `.personal` copies of 04, 05 or 07, merge the new rules into them
+  (`python3 tools/personal_overlay.py status` lists them as stale).
 - **Personal data moves to a gitignored `.personal` overlay.** Profile/data files
   (`CLAUDE.md`, `job-application-assistant/01-*.md` ... `09-*.md`,
   `job-scraper/search-queries.md`) stay placeholder templates; `/setup` and the other

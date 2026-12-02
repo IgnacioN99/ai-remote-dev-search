@@ -19,7 +19,19 @@ Enforces:
      - Literal email, phone, and LinkedIn/GitHub links.
   5. Factual Profile Invariant & Anti-Hallucination:
      - Candidate name and verified employers in text layer.
-     - Zero unverified claims or hallucinated credentials (e.g. PhD, Rust Architect, CKA).
+     - Zero unverified claims or hallucinated credentials (e.g. PhD, Harvard, CKA).
+     - Stack Claim Grounding (profile-relative): every programming language or
+       framework the posting names (job_posting.md, fallback job_description.md;
+       generic terms such as AI, LLM, REST, CI/CD, Claude Code excluded) that the
+       CV or cover-letter text layer claims must be grounded in the profile
+       (candidate_profile skills, CLAUDE.md, 01-candidate-profile.md and
+       cv/main_example.tex, each read through the .personal overlay). Sentences
+       with an honest gap cue ("new to", "not yet", "no production", ...) are not
+       claims. An ungrounded claim is sent to human review (exit 2), never a hard
+       failure. Everyday-word tokens (Go, Rust, Express, Spring, Node, Turbo,
+       Phoenix, Stimulus) match only capitalised. Known limitations: a
+       sentence-initial "Go" in a posting that requires Go and a profile without
+       it is sent to human review; non-English gap phrasing is not detected.
   6. Screening Questions Gate:
      - Detects unresolved screening questions or review tags ([?], TODO, NEEDS_REVIEW)
        in agent-written drafts only (CV/cover-letter sources, form answers, notes),
@@ -56,6 +68,17 @@ try:
 except ImportError:
     load_candidate_profile = None
 
+try:
+    from prime_job import TECH_ALIASES, canonical as canonical_tech, extract_tech_keywords
+except ImportError:
+    TECH_ALIASES, canonical_tech, extract_tech_keywords = {}, (lambda t: t), None
+
+try:
+    from personal_overlay import resolve as overlay_resolve
+except ImportError:
+    def overlay_resolve(path, root=None):
+        return Path(path)
+
 FORBIDDEN_OR_UNGROUNDED_CLAIMS = [
     r"\bph\.?d\b",
     r"\bdoctorate\b",
@@ -67,11 +90,25 @@ FORBIDDEN_OR_UNGROUNDED_CLAIMS = [
     r"\bmassachusetts\s+institute\s+of\s+technology\b",
     r"\bcka\b",
     r"\bkubernetes\s+administrator\b",
-    r"\bgolang\s+architect\b",
-    r"\bsenior\s+rust\b",
     r"\b1[0-9]\+?\s+years\s+of\s+experience\b",
     r"\b20\+?\s+years\b",
 ]
+
+# Stack Claim Grounding (profile-relative programming-language / framework check).
+GENERIC_TECH = {"ai", "llm", "rest", "ci/cd", "claude code"}
+# Everyday English words: only the capitalised form ("Go", "Rust") is a stack claim.
+EVERYDAY_TECH = {"go", "rust", "express", "spring", "node", "turbo", "phoenix", "stimulus"}
+GAP_CUES = re.compile(
+    r"\b(new to|not yet|no professional|no production|haven't|have not|without professional"
+    r"|currently learning|ramping up)\b",
+    re.IGNORECASE,
+)
+SENTENCE_SPLIT = re.compile(r"[.!?;](?=\s|$)|\n")
+GROUNDING_FILES = (
+    "CLAUDE.md",
+    ".claude/skills/job-application-assistant/01-candidate-profile.md",
+    "cv/main_example.tex",
+)
 
 REVIEW_FLAGS = [
     r"\[\?\]",
@@ -89,6 +126,65 @@ REVIEW_FLAGS = [
 # drafts: a "TODO" quoted from a posting must not hold the application for review.
 REVIEW_SCAN_EXCLUDE = {"job_posting.md", "job_description.md", "brief.md"}
 REVIEW_SCAN_SUFFIXES = {".md", ".txt", ".tex", ".typ"}
+
+
+def stack_token_forms(token: str) -> List[str]:
+    """A canonical tech token plus every alias spelling of it (golang <-> go, ...)."""
+    canon = canonical_tech(token)
+    forms = {canon}
+    forms.update(alias for alias, target in TECH_ALIASES.items() if target == canon)
+    return sorted(forms)
+
+
+def stack_form_pattern(form: str) -> "re.Pattern[str]":
+    """Everyday-word forms match only capitalised and case-sensitively; others whole-word, any case."""
+    if form in EVERYDAY_TECH:
+        return re.compile(r"(?<![A-Za-z0-9+#.])" + re.escape(form.capitalize()) + r"(?![A-Za-z0-9+#])")
+    return re.compile(r"(?<![A-Za-z0-9+#.])" + re.escape(form) + r"(?![A-Za-z0-9+#])", re.IGNORECASE)
+
+
+def stack_token_in(token: str, text: str) -> bool:
+    return any(stack_form_pattern(form).search(text) for form in stack_token_forms(token))
+
+
+def posting_stack_tokens(app_folder: Path) -> List[str]:
+    """Canonical programming languages / frameworks the posting names, generic terms excluded."""
+    if extract_tech_keywords is None:
+        return []
+    for name in ("job_posting.md", "job_description.md"):
+        path = app_folder / name
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                return []
+            tokens = {canonical_tech(t) for t in extract_tech_keywords(text)}
+            return sorted(tokens - GENERIC_TECH)
+    return []
+
+
+def stack_grounding_corpus(profile: Any) -> str:
+    """Profile skills plus the profile and master-CV text, each through the .personal overlay."""
+    parts: List[str] = list(profile.all_skills) if profile is not None else []
+    for rel in GROUNDING_FILES:
+        path = overlay_resolve(ROOT_DIR / rel)
+        if path.is_file():
+            try:
+                parts.append(path.read_text(encoding="utf-8"))
+            except OSError:
+                pass
+    return "\n".join(parts)
+
+
+def ungrounded_stack_claims(texts: List[str], tokens: List[str], corpus: str) -> List[str]:
+    """Posting tokens claimed in a non-gap sentence of `texts` but absent from `corpus`."""
+    claimed = set()
+    for text in texts:
+        for sentence in SENTENCE_SPLIT.split(text):
+            if not sentence.strip() or GAP_CUES.search(sentence):
+                continue
+            claimed.update(t for t in tokens if stack_token_in(t, sentence))
+    return sorted(t for t in claimed if not stack_token_in(t, corpus))
 
 
 def find_application_folder(target: str) -> Optional[Path]:
@@ -309,10 +405,14 @@ def evaluate_gate(
         else:
             results["checks"].append({"name": "ATS Cover Letter Naming", "status": "PASS", "detail": f"Found {cl_pdf.name}"})
 
+    # Text layers kept for the Stack Claim Grounding check after Check 4.
+    stack_texts: List[str] = []
+
     # Check 3: Page count & ATS text verification for CV
     if cv_pdf and cv_pdf.exists():
         try:
             cv_text, cv_pages, cv_ext = extract_text_layer(cv_pdf)
+            stack_texts.append(cv_text or "")
             # Exact page count = 2
             if cv_pages == 2:
                 results["checks"].append({"name": "CV Page Count", "status": "PASS", "detail": f"Exactly 2 pages (extractor: {cv_ext})"})
@@ -373,6 +473,7 @@ def evaluate_gate(
     if cl_pdf and cl_pdf.exists():
         try:
             cl_text, cl_pages, cl_ext = extract_text_layer(cl_pdf)
+            stack_texts.append(cl_text or "")
             # Exact page count = 1
             if cl_pages == 1:
                 results["checks"].append({"name": "Cover Letter Page Count", "status": "PASS", "detail": f"Exactly 1 page (extractor: {cl_ext})"})
@@ -390,6 +491,20 @@ def evaluate_gate(
         except Exception as e:
             results["errors"].append(f"Error inspecting Cover Letter PDF: {e}")
             results["checks"].append({"name": "Cover Letter PDF Extraction", "status": "FAIL", "detail": str(e)})
+
+    # Check 4b: Stack Claim Grounding - a programming language or framework the posting
+    # names and the documents claim must be in the profile. Review, never a hard failure.
+    if stack_texts:
+        ungrounded = ungrounded_stack_claims(
+            stack_texts, posting_stack_tokens(folder), stack_grounding_corpus(profile)
+        )
+        if ungrounded:
+            listed = ", ".join(ungrounded)
+            results["needs_human_review"] = True
+            results["warnings"].append(f"Ungrounded stack claims: {listed}")
+            results["checks"].append({"name": "Stack Claim Grounding", "status": "REVIEW", "detail": f"Not in profile: {listed}"})
+        else:
+            results["checks"].append({"name": "Stack Claim Grounding", "status": "PASS", "detail": "Every claimed posting language/framework is in the profile"})
 
     # Check 5: Screening Questions / Subjective Review Gate
     review_items = []

@@ -1,5 +1,5 @@
 ---
-framework_version: 1.4.7
+framework_version: 1.4.8
 ---
 
 # CV Templates and Tailoring Guide
@@ -327,6 +327,8 @@ For every candidate line, score three things:
 3. **Narrative load** — does the cover letter depend on it? If cutting the line would force you to rewrite a cover-letter paragraph, it is load-bearing.
 
 Cut the lowest-total-score line first, regardless of which section it sits in.
+
+**Language keywords are exempt.** The skills line always lists every programming language the profile grounds, by its literal name, and is exempt from cutting, because recruiter Boolean searches match literal language names. Claude Code and spec/eval practice sit next to the languages, not instead of them.
 
 ### Practical order of cuts (easiest → last resort)
 
