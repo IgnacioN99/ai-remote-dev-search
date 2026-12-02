@@ -76,6 +76,7 @@ ALLOWED_PERMISSIONS = {
     # that the Stop hook below reads. No network, no other files.
     "Bash(python tools/apply_state.py:*)",
     "Bash(python3 tools/apply_state.py:*)",
+    "Bash(node tools/improvements.mjs:*)",
     "Bash(pdftotext:*)",
     # Portal on/off (tools/portal_toggle.py): writes only the gitignored override
     # .agents/state/portals.json (fixed path, no --repo); `migrate` restores tracked
@@ -193,6 +194,10 @@ ALLOWED_HOOKS: set[str] = {
     # read-only git status and file reads, never blocks the stop, never files an issue,
     # prints only a systemMessage.
     'Stop:python3 "$CLAUDE_PROJECT_DIR"/tools/check_framework_immutable.py --claude-stop',
+    # The browser submit guard (tools/submit_guard.py, /apply Step 7): stdlib Python that
+    # reads only its stdin payload and .agents/state/fill.json, never writes, makes no
+    # network call, and can only ask or deny a browser MCP tool call (never allow one).
+    'PreToolUse:python3 "$CLAUDE_PROJECT_DIR"/tools/submit_guard.py',
 }
 
 # Tools the operator-mode guard (guard_framework.py) must see in .claude/settings.json.

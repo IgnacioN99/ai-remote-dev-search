@@ -32,7 +32,8 @@
       "Bash(python3 tools/apply_state.py:*)",
       "Bash(pdftotext:*)",
       "Bash(python tools/portal_toggle.py:*)",
-      "Bash(python3 tools/portal_toggle.py:*)"
+      "Bash(python3 tools/portal_toggle.py:*)",
+      "Bash(node tools/improvements.mjs:*)"
     ],
     "deny": [
       "Edit(/.claude/settings.local.json)"
@@ -53,6 +54,16 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_framework.py",
             "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__(playwright|agent-browser|camofox-browser)__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/submit_guard.py",
+            "timeout": 10
           }
         ]
       }

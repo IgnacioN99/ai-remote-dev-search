@@ -79,6 +79,9 @@ REVIEW_FLAGS = [
     r"\bNEEDS_REVIEW\b",
     r"\bHUMAN_REVIEW\b",
     r"\bPENDING_REVIEW\b",
+    # An unanswered row in form_answers.md (/apply Step 7, 08-application-forms.md).
+    # Case-sensitive on purpose: prose such as "ask user" does not hold the gate.
+    r"\bASK USER\b",
 ]
 
 
