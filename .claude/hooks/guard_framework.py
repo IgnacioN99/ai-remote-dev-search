@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: operator mode never edits framework files in the MAIN checkout.
+"""PreToolUse guard: in the MAIN checkout, agents write only to gitignored paths.
 
-Claude Code (.claude/settings.json, matcher Edit|Write|MultiEdit|NotebookEdit):
+Claude Code (.claude/settings.json, matcher Edit|Write|MultiEdit|NotebookEdit|Bash):
   stdin  {"tool_name", "tool_input": {"file_path"|"notebook_path", ...}, "cwd", ...}
+  Bash   {"tool_name": "Bash", "tool_input": {"command", "description"}, "cwd", ...}: the
+         command goes through the same shell write-target parser as Antigravity's
+         run_command (below); each obvious target is decided like a file-tool path.
   deny   stdout {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                "permissionDecision": "deny", "permissionDecisionReason": "..."}}, exit 0
   other  no output, exit 0 (the normal permission flow decides)
@@ -36,12 +39,16 @@ Decision (tools/framework_paths.py holds the shared rules):
   target inside a git dir (.git/config, .git/hooks/*, ...)  -> denied (any checkout)
   .claude/settings.local.json (user's own permissions)     -> denied (any checkout)
   target outside any git repo, or inside a LINKED worktree  -> allowed (dev work happens there)
-  main checkout, gitignored or non-framework path           -> allowed (user data / outputs)
   .agents/state/mode itself                                 -> denied (use tools/set_mode.py)
-  personalization path allowed in the current mode          -> allowed
-  any other tracked file / new file under a framework dir   -> denied, pointing to report_issue.py
+  main checkout, untracked AND gitignored path              -> allowed (user data / outputs)
+  personalization path allowed in the current mode          -> allowed (config: local-* only)
+  any other path: tracked, or untracked and not ignored,
+  anywhere in the checkout                                  -> denied ("only gitignored paths are
+                                                               writable"), pointing to
+                                                               report_issue.py / a worktree
 
-Fails open (logs to stderr) on internal errors, never on a clear deny.
+Fails open (logs to stderr) on internal errors and unparseable shell commands, never on a
+clear deny.
 """
 
 from __future__ import annotations
@@ -58,6 +65,7 @@ HOOK_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(HOOK_ROOT / "tools"))
 
 LOCAL_SETTINGS = ".claude/settings.local.json"
+PORTAL_SKILL = re.compile(r"^\.agents/skills/[^/]+/SKILL\.md$")
 ANTIGRAVITY_FILE_KEYS = ("TargetFile", "targetFile", "AbsolutePath", "FilePath", "file_path", "path")
 
 
@@ -353,7 +361,7 @@ def shell_write_targets(command: str, cwd: str) -> list[str]:
     return targets
 
 
-def parse_antigravity_shell(payload: dict) -> tuple[list[str], str, object]:
+def parse_antigravity_shell(payload: dict) -> tuple[str, str, object]:
     call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
     args = _decode(call.get("args")) or {}
     if not isinstance(args, dict):
@@ -366,7 +374,7 @@ def parse_antigravity_shell(payload: dict) -> tuple[list[str], str, object]:
     command = args.get("CommandLine") or args.get("commandLine") or args.get("command") or ""
     if not isinstance(command, str):
         command = ""
-    return shell_write_targets(command, cwd), cwd, (call.get("name"), {})
+    return command, cwd, (call.get("name"), {})
 
 
 def in_this_repo(path: str, base: str) -> bool:
@@ -498,8 +506,9 @@ def decide(path: str | None, base: str, tool: object) -> tuple[str, str]:
             f"{rel} is the operator/config mode switch; change it only with "
             "`python3 tools/set_mode.py config|operator` as the config commands instruct."
         )
-    if not fp.is_framework(info, rel):
-        return "allow", "user data (gitignored or outside framework dirs)"
+    tracked = fp.is_tracked(info, rel)
+    if not tracked and fp.is_ignored(info, rel):
+        return "allow", "gitignored path (user data / outputs)"
     mode = fp.read_mode(info.toplevel)
     change = None
     try:
@@ -512,22 +521,52 @@ def decide(path: str | None, base: str, tool: object) -> tuple[str, str]:
     ok, why = fp.personalization_allows(fp.load_personalization(info.toplevel), rel, mode, change)
     if ok:
         return "allow", why
-    return "deny", (
-        f"Operator mode: '{rel}' is a framework file in the main checkout (mode: {mode}). "
-        f"Do not edit it here; {fp.ISSUE_HINT} If this is a /setup-style personalization, the "
-        "command must run `python3 tools/set_mode.py config` first."
+    what = "a tracked file" if tracked else "untracked and not gitignored"
+    reason = (
+        f"Operator mode: only gitignored paths are writable in the main checkout; '{rel}' is {what} "
+        f"(mode: {mode}). Do not reach it with another tool or shell form; "
     )
+    if PORTAL_SKILL.match(rel):
+        reason += "portal on/off: python3 tools/portal_toggle.py set <portal> true|false. "
+    if not fp.in_framework_dir(rel):
+        reason += ("Write the output to a gitignored location instead (scratch/, documents/, or a "
+                   "temp dir outside the repo). ")
+    return "deny", reason + fp.ISSUE_HINT
+
+
+def decide_shell(command: str, cwd: str, tool: object, only_this_repo: bool) -> tuple[str, str, list[str]]:
+    """Decide a shell command line (Claude Code Bash, Antigravity run_command).
+
+    ('allow'|'deny', reason, targets). A parse error (unbalanced quotes) fails open."""
+    try:
+        targets = shell_write_targets(command, cwd)
+    except ValueError as exc:
+        print(f"guard_framework: could not parse shell command ({exc}); allowing", file=sys.stderr)
+        return "allow", "", []
+    for t in targets:
+        if only_this_repo and not in_this_repo(t, cwd):
+            continue
+        decision, reason = decide(t, cwd, tool)
+        if decision == "deny":
+            return "deny", f"Shell command writes {os.path.basename(t)!r}: {reason}", targets
+    return "allow", "", targets
 
 
 def _decide_shell(payload: dict, only_this_repo: bool) -> tuple[str, str, list[str], str, object]:
-    targets, base, tool = parse_antigravity_shell(payload)
-    for t in targets:
-        if only_this_repo and not in_this_repo(t, base):
-            continue
-        decision, reason = decide(t, base, tool)
-        if decision == "deny":
-            return "deny", f"Shell command writes {os.path.basename(t)!r}: {reason}", targets, base, tool
-    return "allow", "", targets, base, tool
+    command, base, tool = parse_antigravity_shell(payload)
+    decision, reason, targets = decide_shell(command, base, tool, only_this_repo)
+    return decision, reason, targets, base, tool
+
+
+def parse_claude_bash(payload: dict) -> tuple[str, str, object]:
+    ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    command = ti.get("command")
+    if not isinstance(command, str):
+        command = ""
+    cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        cwd = os.getcwd()
+    return command, cwd, ("Bash", {})
 
 
 def main(argv: list[str]) -> int:
@@ -544,6 +583,10 @@ def main(argv: list[str]) -> int:
                       conversationId=payload.get("conversationId"), cwd=os.getcwd())
         if antigravity and name in SHELL_TOOLS:
             decision, reason, targets, base, _ = _decide_shell(payload, only_this_repo)
+            record["targets"] = targets
+        elif not antigravity and name == "Bash":
+            command, base, tool = parse_claude_bash(payload)
+            decision, reason, targets = decide_shell(command, base, tool, only_this_repo)
             record["targets"] = targets
         else:
             path, base, tool = (parse_antigravity if antigravity else parse_claude)(payload)

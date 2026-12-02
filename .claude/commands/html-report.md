@@ -143,6 +143,8 @@ Then present:
 >
 > Re-run `/html-report` any time after adding new entries via `/apply` or `/outcome` to refresh the dashboard.
 
+**Final step:** run `python3 tools/check_framework_immutable.py --report`; if it lists paths changed or left untracked in the main checkout, tell the user; do not restore or delete them yourself (see `.agents/rules/operator-mode.md`).
+
 ---
 
 ## Design Principles

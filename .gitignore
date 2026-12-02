@@ -74,7 +74,11 @@ cover_letters/cover_*.*
 cover_letters/Cover_*.*
 !cover_letters/cover_example.tex
 
-# documents/ subfolder contents are personal — only README and folder structure are tracked
+# documents/ contents are personal — only README.md and the .gitkeep folder skeleton are
+# tracked. `documents/**` catches files at the root and in any new subfolder (/setup reads
+# documents/**/* as personal material); the per-folder rules below stay so that
+# `git check-ignore -v` keeps naming the specific folder rule.
+documents/**
 documents/cv/**
 documents/linkedin/**
 documents/diplomas/**
@@ -90,6 +94,8 @@ documents/postings/**
 # tools/security_guards.py pins it in REQUIRED_IGNORE_RULES.
 documents/interview/**
 documents/memory/**
+!documents/**/
+!documents/README.md
 !documents/**/.gitkeep
 **/insights.jsonl
 
@@ -120,6 +126,11 @@ upskill/*.md
 # repo root normally - a plain rooted pattern is correct here, unlike the
 # **/-prefixed job_scraper/upskill rules above.
 company_research/*.json
+
+# User-created portals (/add-portal) and templates (/add-template): machine-local, never
+# committed. Upstream never ships a local-* name, so these cannot collide with a shipped one.
+.agents/skills/local-*/
+templates/*/local-*/
 
 # Agent skills: track the source, ignore only deps and logs.
 # (A blanket `.agents/` ignore silently drops the job-search CLI skills from the repo.)

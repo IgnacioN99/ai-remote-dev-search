@@ -245,6 +245,8 @@ If no previous report exists, omit the "Since Last Report" section entirely.
 After saving, print:
 > "Report saved to `upskill/<filename>.md`. Review it anytime to track your learning progress."
 
+**Final step:** run `python3 tools/check_framework_immutable.py --report`; if it lists paths changed or left untracked in the main checkout, tell the user; do not restore or delete them yourself (see `.agents/rules/operator-mode.md`).
+
 ## Important Rules
 
 1. **Never fabricate resources.** Only cite resources found via actual WebSearch results. Do not invent course names, URLs, or authors.

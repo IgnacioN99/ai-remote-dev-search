@@ -14,8 +14,6 @@ You are running the onboarding setup for the AI Job Search framework. Your goal 
 
 There are three paths into setup. Step 0 picks the right one; all three converge on Step 3 (file generation) and Step 4 (confirmation). Ask one question per turn; at each STOP, wait for the user's reply before continuing.
 
-**Config mode:** this command can toggle portal `enabled:` flags under `.agents/skills/`, so run `python3 tools/set_mode.py config --by /setup` before writing anything (see `tools/personalization_paths.json`).
-
 **Personal overlay:** every profile/data file this spec names (`CLAUDE.md`, the job-application-assistant `01-*.md` ... `09-*.md` files, `job-scraper/search-queries.md`, the master CV `cv/main_example.tex`) may have a gitignored `<file>.personal` beside it. When it exists, read it **instead of** the tracked file - it is the candidate's full copy, and the tracked file is a placeholder template. Write candidate data only to `<file>.personal`; when it is missing, create it first with `python3 tools/personal_overlay.py ensure <file>` (copies the template) and edit the copy. Never write candidate data into the tracked file.
 
 ---
@@ -344,6 +342,8 @@ For each reference:
 - Relationship to the user
 
 ### Section 9: Job Search Configuration
+
+Before this section writes anything, run `python3 tools/portal_toggle.py migrate` once and report its output: it moves a portal `enabled:` value hand-edited into a tracked `SKILL.md` (before portal choices moved to `.agents/state/portals.json`) into the gitignored override, and restores that file.
 This section generates the search queries that power `/scrape`. Use the information from Sections 1, 4, and 7 to build targeted queries.
 
 Ask about:
@@ -351,7 +351,7 @@ Ask about:
 - **Key skills as search terms:** "Which of your skills are most likely to appear in job postings?" Pick 3-5 that are distinctive and searchable.
 - **Target companies (optional):** "Are there specific companies you'd like to monitor for openings?"
 - **Geographic scope:** "Which cities or regions should I search in? How far are you willing to commute?" Use this to define the location filter tiers (ideal, acceptable, borderline, too far).
-- **Job portals:** "The framework ships country-agnostic search CLIs (`linkedin-search`, `freehire-search`, enabled by default) plus Danish portal demos (Jobindex, Jobbank, Jobdanmark, Jobnet) that ship **disabled**. `/scrape` auto-discovers whatever portal skills are installed under `.agents/skills/` and skips any with `enabled: false`. Which portals fit your market?" **Then act on the answer:** if the user's market is Denmark (or they ask for the Danish boards), edit each of the four Danish `SKILL.md` files and set `enabled: true` in the frontmatter; otherwise leave them disabled and say so - they cost nothing while disabled and can be enabled later by flipping the flag. If the user needs a local board that is not shipped, guide them to `/add-portal` (market-specific skills live in their fork). Web search `site:` queries remain the fallback for portals without a CLI skill.
+- **Job portals:** "The framework ships country-agnostic search CLIs (`linkedin-search`, `freehire-search`, enabled by default) plus Danish portal demos (Jobindex, Jobbank, Jobdanmark, Jobnet) that ship **disabled**. `/scrape` auto-discovers whatever portal skills are installed under `.agents/skills/` and skips any that are disabled (shipped `enabled:` default, or the user's override from `python3 tools/portal_toggle.py`). Which portals fit your market?" **Then act on the answer:** if the user's market is Denmark (or they ask for the Danish boards), run `python3 tools/portal_toggle.py set <portal> true` for `jobindex-search`, `jobbank-search`, `jobdanmark-search` and `jobnet-search` (the choice is stored in the gitignored `.agents/state/portals.json`; the tracked portal `SKILL.md` files are never edited); otherwise leave them disabled and say so - they cost nothing while disabled and can be enabled later with `python3 tools/portal_toggle.py set`. If the user needs a local board that is not shipped, guide them to `/add-portal` (it builds the portal in the gitignored `.agents/skills/local-<board>-search/`, local to this machine). Web search `site:` queries remain the fallback for portals without a CLI skill.
 - **CV language:** "Should your CVs be written in English (the default, accepted in most markets), or in your market's language?" Record the answer as a `CV language: <language>` line in CLAUDE.md's Identity section. Cover letters always match each posting's language automatically; this setting governs the CV only. If the user is unsure, keep English and note they can re-run `/setup --section search` to change it.
 
 Also suggest role types the user may not have considered, based on their skill profile. For example:
@@ -412,7 +412,7 @@ Replace all placeholder tokens in the search queries file with the user's actual
 
 ## Step 4: Confirm & Next Steps
 
-First run `python3 tools/sync_agent_skills.py` (while still in config mode, so the generated `.agents/skills/` copies pick up this command's edits), then `python3 tools/set_mode.py operator` - also when the command stops early or fails - so the framework is read-only again.
+First run `python3 tools/sync_agent_skills.py`, so the generated `.agents/skills/` copies pick up this command's edits.
 
 Present a summary:
 
@@ -449,7 +449,11 @@ If Path A left any STAR stubs in `07-interview-prep.md`, also note:
 
 ## Final Step: Sync the Antigravity Skill Copies
 
-This command edits files under `.claude/`. Run `python3 tools/sync_agent_skills.py` before `python3 tools/set_mode.py operator` (Step 4 does both, in that order), so the generated `.agents/skills/` copies pick up the change while the framework is still writable. If the sync was skipped, run it now, then `python3 tools/set_mode.py operator` again.
+This command edits files under `.claude/`. Run `python3 tools/sync_agent_skills.py` (Step 4 does it first), so the generated `.agents/skills/` copies pick up the change. If the sync was skipped, run it now.
+
+## Final Step: Drift Check
+
+Run `python3 tools/check_framework_immutable.py --report` last. If it lists paths, tell the user; do not restore or delete them yourself.
 
 ---
 
@@ -460,5 +464,5 @@ Before ending the turn, confirm each item in your reply:
 - [ ] Every profile/data file written as its `<file>.personal` copy via `python3 tools/personal_overlay.py ensure <file>` (quote the printed path), `cv/main_example.tex.personal` included; no tracked file written
 - [ ] No `[PLACEHOLDER]` tokens left in the written `.personal` copies, the 05/06 contact blocks, or `cv/main_example.tex.personal`
 - [ ] `python3 tools/sync_agent_skills.py` run; quote the command output as evidence
-- [ ] `python3 tools/set_mode.py operator` run; quote the command output as evidence
 - [ ] Summary presented, with any Path A STAR stubs named
+- [ ] `python3 tools/check_framework_immutable.py --report` run last; quote the output

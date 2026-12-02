@@ -1,49 +1,29 @@
 {
   "_doc": [
-    "Tracked files that commands legitimately write in the MAIN checkout (personalization, not framework development).",
-    "Profile/data TEMPLATES (CLAUDE.md, job-application-assistant 01-09, job-scraper/search-queries.md, cv/main_example.tex) are deliberately absent: candidate data goes to their gitignored <file>.personal copies (always writable), so any change to a tracked template is framework drift.",
-    "Read by .claude/hooks/guard_framework.py and tools/check_framework_immutable.py (via tools/framework_paths.py).",
-    "mode 'config': allowed only while .agents/state/mode says config (python3 tools/set_mode.py config). The config",
-    "commands (/setup, /reset, /expand, /add-portal, /add-template) switch it on at their start and back to operator at the end.",
-    "mode 'always': operator flows write it by design, so it is allowed in any mode.",
-    "Drift check (check_framework_immutable.py), any mode: 'drift_exempt' true = never drift;",
-    "'lines' = exempt only if every changed line vs HEAD matches 'lines'; 'new_dir' = exempt only untracked files inside a",
-    "brand-new <dir_depth>-segment directory with no tracked files (a portal/template just created by /add-portal|/add-template).",
-    "'lines' (optional regex): the 'always' grant only covers edits whose changed lines ALL match it; any other change",
-    "falls back to the remaining rules (normally config-only). Globs: '*' stays inside one path segment, '**' crosses them.",
-    "Every other tracked file, and every new non-ignored file under a framework dir, is denied in the main checkout:",
-    "file an issue with tools/report_issue.py or work in a linked git worktree."
+    "Write grants for the MAIN checkout, consulted only for paths that are tracked or untracked-and-not-ignored.",
+    "In the main checkout only gitignored paths are writable: candidate data goes to gitignored <file>.personal copies, state to .agents/state/, outputs to their ignored dirs. Portal on/off lives in the gitignored .agents/state/portals.json (python3 tools/portal_toggle.py), never in a tracked SKILL.md.",
+    "Read by .claude/hooks/guard_framework.py (via tools/framework_paths.py).",
+    "mode 'config': allowed only while .agents/state/mode says config (python3 tools/set_mode.py config). Only /add-portal and /add-template switch it on at their start and back to operator at the end; profile commands write only gitignored files and never switch modes.",
+    "The two local-* grants are the declared write scope of that config window. With the shipped .gitignore (rules .agents/skills/local-*/ and templates/*/local-*/) local-* paths are gitignored, so the guard allows them before this file is consulted and the grants are a no-op; they only matter in a checkout whose .gitignore lacks the local rules, where they still limit config mode to the local-* dirs.",
+    "Globs: '*' stays inside one path segment, '**' crosses them.",
+    "Every other tracked file, and every new non-ignored path, is denied in the main checkout and reported as drift by tools/check_framework_immutable.py: file an issue with tools/report_issue.py or work in a linked git worktree."
   ],
   "paths": [
     {
-      "glob": ".agents/skills/*/SKILL.md",
-      "mode": "always",
-      "lines": "^\\s*enabled:\\s*(true|false)\\s*(#.*)?$",
-      "used_by": [
-        "/scrape offers to set a broken portal's enabled: false (job-scraper/SKILL.md:235)",
-        "/setup portal toggles"
-      ],
-      "why": "Only the enabled: toggle line; any other change to a portal skill is framework work.",
-      "drift_exempt": "lines"
-    },
-    {
-      "glob": ".agents/skills/**",
+      "glob": ".agents/skills/local-*/**",
       "mode": "config",
       "used_by": [
-        "/add-portal Step 3 creates .agents/skills/<name>/",
-        "/setup portal enabled: flags (setup.md:341)"
+        "/add-portal Step 3 creates .agents/skills/local-<board>-search/"
       ],
-      "drift_exempt": "new_dir",
-      "dir_depth": 3
+      "why": "User-created portals live in the gitignored local-* namespace."
     },
     {
-      "glob": "templates/**",
+      "glob": "templates/*/local-*/**",
       "mode": "config",
       "used_by": [
-        "/add-template Step 3 stores templates/<type>/<name>/"
+        "/add-template Step 3 stores templates/<type>/local-<name>/"
       ],
-      "drift_exempt": "new_dir",
-      "dir_depth": 3
+      "why": "User-created templates live in the gitignored local-* namespace."
     }
   ]
 }

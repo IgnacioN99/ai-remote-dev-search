@@ -5,7 +5,7 @@ description: >-
   CLI (LinkedIn, local job boards, portals added with /add-portal) and deduplicates them across
   runs. Use when the user asks to find, search or scrape new jobs in general, without naming a
   single portal. Also triggered by /scrape.
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bun --version), Bash(bun run .agents/skills/*/cli/src/cli.ts *), Bash(python tools/job_key.py:*), Bash(python3 tools/job_key.py:*), Bash(python3 tools/report_issue.py:*), WebFetch, WebSearch, Agent, AskUserQuestion
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bun --version), Bash(bun run .agents/skills/*/cli/src/cli.ts *), Bash(python tools/job_key.py:*), Bash(python3 tools/job_key.py:*), Bash(python3 tools/report_issue.py:*), Bash(python3 tools/portal_toggle.py:*), WebFetch, WebSearch, Agent, AskUserQuestion
 ---
 
 # Job Scraper
@@ -60,9 +60,9 @@ If this fails (bun not installed), skip to **1c (WebSearch fallback)** for all p
 
 #### 1b. Run CLI tools (primary — run these in parallel where possible)
 
-Discover all installed portal CLI skills: every directory matching `.agents/skills/*/cli/src/cli.ts` is a portal, and its `SKILL.md` (two levels up from `cli/src/`) is the one to read. Skill directories without a `cli/` folder (e.g. `apply`, `rank`, `scrape` - generated copies of the workflow commands for Antigravity) are not portals; skip them. Each file documents that portal's exact CLI flags and usage examples; use exactly those flags (the CLIs reject unknown ones). This approach automatically includes any new portals added via `/add-portal` without requiring changes to this file.
+Discover all installed portal CLI skills with `python3 tools/portal_toggle.py list --json`: its `portals` are the installed portals (every `.agents/skills/<name>/cli/src/cli.ts`, gitignored `local-*` portals from `/add-portal` included), each with `name`, `default`, `override` and the effective `enabled`. Read each portal's `.agents/skills/<name>/SKILL.md`. Skill directories without a `cli/` folder (e.g. `apply`, `rank`, `scrape` - generated copies of the workflow commands for Antigravity) are not portals and are not listed. Each file documents that portal's exact CLI flags and usage examples; use exactly those flags (the CLIs reject unknown ones). This approach automatically includes any new portals added via `/add-portal` without requiring changes to this file.
 
-**Honor the `enabled` toggle.** A portal is enabled unless its `SKILL.md` frontmatter sets `enabled: false` (a missing key means enabled — the default). Skip each disabled portal and record it for the Step 5 summary. A fork can thus keep a portal installed but sit out a run without deleting its directory.
+**Honor the `enabled` toggle.** The shipped default is the `enabled:` value in the portal's `SKILL.md` frontmatter (a missing key means enabled); the user's override in the gitignored `.agents/state/portals.json` (written only by `python3 tools/portal_toggle.py set`) wins when present. The `list --json` output already applies that precedence: skip each portal with `enabled: false` and record it for the Step 5 `skipped (disabled):` line. A user can thus keep a portal installed but sit out a run without deleting its directory or editing a tracked file.
 
 For each **enabled** portal skill:
 
@@ -237,10 +237,11 @@ was skipped. When any portal's results came from the Step 1c fallback this run
 can be stale, so the reader should know which rows carry that caveat; omit the
 line when every portal ran its CLI. When Step 4.75 found a portal degraded, broken, or inconclusive,
 add one `health:` line per suspect portal (healthy portals get no line); after
-the report, offer to set that portal's `enabled: false` so `/scrape` stops
-running it (and covers it via the Step 1c fallback) until it is fixed. Edit only
-that toggle, and only after the user confirms (STOP — wait for the reply); leave
-the rest of the portal skill untouched.
+the report, offer to disable that portal so `/scrape` stops running it (and
+covers it via the Step 1c fallback) until it is fixed. Only after the user
+confirms (STOP — wait for the reply), run
+`python3 tools/portal_toggle.py set <portal-name> false` (it writes the gitignored
+override; the portal skill itself is never edited).
 
 ```
 ## New Job Matches - YYYY-MM-DD
@@ -299,7 +300,7 @@ Final step: run `python3 tools/check_framework_immutable.py --report`; if it lis
 5. **Be efficient with detail fetches.** Pre-filter search hits by title/snippet, then run `detail` or fetch only the promising matches.
 6. **Parallel searches.** Run portal CLI searches in parallel; use web search only for gaps the CLIs don't cover.
 7. **No automated people lookups.** Referral contacts (Step 4.5) are LinkedIn search links only - never fetch or scrape LinkedIn people-search result pages programmatically.
-8. **Health checks are bounded and honest.** Step 4.75 spends at most one probe, one retry, and (in `health` mode) one detail fetch per portal - a diagnosis, not a crawl. A rate-limit is never evidence of breakage. Health verdicts come only from observed CLI output; a portal that could not be tested is reported as inconclusive, never guessed. The `enabled` toggle is the only thing the health check may edit, and only with confirmation.
+8. **Health checks are bounded and honest.** Step 4.75 spends at most one probe, one retry, and (in `health` mode) one detail fetch per portal - a diagnosis, not a crawl. A rate-limit is never evidence of breakage. Health verdicts come only from observed CLI output; a portal that could not be tested is reported as inconclusive, never guessed. The health check never edits a portal skill; its only write is the `python3 tools/portal_toggle.py set <portal-name> false` call, and only after confirmation.
 9. **Flag distribution patterns, never accuse.** The mass-posting signal (Step 2.5) describes how a listing is being distributed, not a claim that the employer is a scam. Never name a company as fraudulent or untrustworthy - present the observation and let the user decide.
 
 ## Final checklist

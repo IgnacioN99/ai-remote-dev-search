@@ -16,13 +16,13 @@ framework_version: 1.0.0
 
 You are helping the user build a job-portal search skill for a job board in their market. The repo ships worked examples of the pattern (four Danish portals plus the country-agnostic `linkedin-search` and `freehire-search`), and the README invites users elsewhere to build equivalents — this command turns that invitation into a guided workflow: investigate the portal, scaffold the skill from the canonical structure, and test-run a live query before registering anything.
 
-The generator is **country-agnostic**: it works for any portal in any market and language. The skills it produces are typically market-specific and live in the user's fork (per repo policy, country-specific portal skills are not merged upstream — the generator is the upstream feature, its output is yours).
+The generator is **country-agnostic**: it works for any portal in any market and language. Its output is local to this machine: it goes to the gitignored `.agents/skills/local-<board>-search/` (not backed up by git, never shipped upstream, and upstream never ships a `local-*` name, so it cannot collide with a future shipped portal). To publish a portal in your fork, build it on a branch in a linked worktree (`git worktree add ../ai-job-search-portal-<board> -b portal/<board>`) without the `local-` prefix and open a PR on the fork. To propose it upstream, use `python3 tools/report_issue.py --kind improvement`.
 
 `$ARGUMENTS` may contain a subcommand, a portal URL, or nothing.
 
 Follow these steps **in order**.
 
-**Config mode:** this command writes tracked personalization files, so run `python3 tools/set_mode.py config --by /add-portal` before writing anything (see `tools/personalization_paths.json`).
+**Config mode:** run `python3 tools/set_mode.py config --by /add-portal` before writing anything. Its only grant is the `.agents/skills/local-*/` dir (see `tools/personalization_paths.json`); with the shipped `.gitignore` that dir is gitignored, so every other path stays read-only in the main checkout.
 
 **Personal overlay:** every profile/data file this spec names (`CLAUDE.md`, the job-application-assistant `01-*.md` ... `09-*.md` files, `job-scraper/search-queries.md`, the master CV `cv/main_example.tex`) may have a gitignored `<file>.personal` beside it. When it exists, read it **instead of** the tracked file - it is the candidate's full copy, and the tracked file is a placeholder template. Write candidate data only to `<file>.personal`; when it is missing, create it first with `python3 tools/personal_overlay.py ensure <file>` (copies the template) and edit the copy. Never write candidate data into the tracked file.
 
@@ -30,7 +30,8 @@ Follow these steps **in order**.
 
 ## Step 0: Parse Arguments
 
-- If `$ARGUMENTS` contains `--list`: use a glob file search with `.agents/skills/*/cli/src/cli.ts` (directories without a `cli/` are generated workflow skills, not portals), print a table of installed portal skills (name, market from the description, data source from `url-reference.md`), and stop.
+- First run the migration dry run `python3 tools/migrate_local_extensions.py`. If it lists candidates (portals or templates created before the `local-*` namespace, sitting untracked in the checkout), STOP: show them, and run `python3 tools/migrate_local_extensions.py --apply` only after the user says yes.
+- If `$ARGUMENTS` contains `--list`: run `python3 tools/portal_toggle.py list` (it scans every `.agents/skills/*/cli/src/cli.ts`, gitignored `local-*` portals included; directories without a `cli/` are generated workflow skills, not portals), print a table of installed portal skills (name, enabled/disabled, market from the description, data source from `url-reference.md`), and stop.
 - If `$ARGUMENTS` contains a URL: treat it as the portal URL and carry it into Step 1.
 - Otherwise: start the interview at Step 1.
 
@@ -41,7 +42,7 @@ Follow these steps **in order**.
 Ask the user (skip anything already answered by `$ARGUMENTS`):
 
 1. **Portal URL** - the job board's public site (e.g. `https://www.seek.com.au`, `https://www.stepstone.de`).
-2. **Skill name** - kebab-case, suffixed `-search` (e.g. `seek-search`, `stepstone-search`). Must not collide with an existing folder in `.agents/skills/`.
+2. **Skill name** - `local-<board>-search`, kebab-case (e.g. `local-seek-search`, `local-stepstone-search`). The `local-` prefix is required: it is the gitignored namespace for your own portals. Must not collide with an existing folder in `.agents/skills/`. Below, `<name>` means this full `local-<board>-search` name.
 3. **Market and language** - which country/region the portal covers and what language its postings use. This drives the trigger phrases in `SKILL.md` (include local-language terms like the Danish skills do: "ledige stillinger", "jobsøgning").
 4. **A realistic test query** - a job title or skill the user would actually search for, used for the live test in Step 4.
 
@@ -69,10 +70,10 @@ Record everything you found - endpoints, parameters, field anchors, quirks - you
 
 **Canonical reference:** read `.agents/skills/linkedin-search/` before generating - it is the zero-dependency worked example of this exact structure. Copy its architecture, not its LinkedIn-specific parsing.
 
-Create `.agents/skills/<name>/` with:
+Create `.agents/skills/local-<board>-search/` with:
 
 ```
-<name>/
+local-<board>-search/
 ├── SKILL.md              # Skill definition with trigger phrases
 ├── url-reference.md      # Endpoint documentation from Step 2
 └── cli/
@@ -148,7 +149,7 @@ Do not proceed to Step 5 until search, detail, and tests all pass.
    ```
    (Skip if the skill is zero-dependency and they don't care about typecheck types.)
 3. Note that the skill auto-triggers from its `SKILL.md` description - no other wiring is needed.
-4. CI coverage is also automatic: the `cli-checks` job discovers every `.agents/skills/*/cli/package.json`, so the new CLI's `typecheck` and `test` scripts run on every push to the fork without editing the workflow.
+4. Local portals are not in git, so CI never runs them: run `bun run typecheck` and `bun test` in `.agents/skills/local-<board>-search/cli/` yourself after every change.
 
 ---
 
@@ -160,13 +161,13 @@ Present a summary:
 
 > **Portal skill `<name>` generated and verified.**
 >
-> - Files: `.agents/skills/<name>/` (SKILL.md, url-reference.md, CLI with tests)
+> - Files: `.agents/skills/local-<board>-search/` (SKILL.md, url-reference.md, CLI with tests; gitignored, local to this machine)
 > - Live test: `search "<test query>"` returned <N> results; `detail` verified on one posting
 > - Data source: <endpoint summary>; <personal-use warning noted, if applicable>
 >
 > Try it: `bun run .agents/skills/<name>/cli/src/cli.ts search -q "<test query>" --format table`
 >
-> Per upstream policy, market-specific skills like this live in your fork rather than being PR'd upstream. If the portal changes its markup later, `url-reference.md` records the parsing anchors to update.
+> The portal is local to this machine (gitignored, not backed up by git). To publish it in your fork, rebuild it on a worktree branch without the `local-` prefix and open a PR there; to propose it upstream, use `python3 tools/report_issue.py --kind improvement`. If the portal changes its markup later, `url-reference.md` records the parsing anchors to update.
 
 ---
 
@@ -174,11 +175,15 @@ Present a summary:
 
 This command edits files under `.claude/`. `python3 tools/sync_agent_skills.py` must run before `python3 tools/set_mode.py operator` (the confirm step above does both, in that order) so the generated `.agents/skills/` copies (used by Google Antigravity) pick up the change while the framework is still writable, and the CI drift check stays green. Do this even if the user only runs Claude Code. If the sync was skipped, run it now, then `python3 tools/set_mode.py operator` again.
 
+## Final Step: Drift Check
+
+After the last `set_mode.py operator`, run `python3 tools/check_framework_immutable.py --report`. If it lists paths, tell the user; do not restore or delete them yourself.
+
 ---
 
 ## Design Principles
 
-- The generator is country-agnostic; its output is market-specific and stays in the user's fork. This matches the repo policy that upstream stays a universal template.
+- The generator is country-agnostic; its output is market-specific and stays local (`.agents/skills/local-*/`, gitignored). This matches the repo policy that upstream stays a universal template.
 - Investigation before scaffolding: the command never generates parsers from guesses - Step 2 fetches real responses first, and Step 4 verifies against live data before anything is registered.
 - The portal-skill contract keeps every generated skill interchangeable with the shipped ones: same commands, same flags, same output shape, same error convention.
 - Zero runtime dependencies by default, matching `linkedin-search` - a portal skill should run on a fresh clone with nothing but `bun`.
