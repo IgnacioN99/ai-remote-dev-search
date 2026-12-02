@@ -25,7 +25,9 @@ A sub-agent's final message is always a lossy summary. So each sub-agent writes 
 
 ### Step 1: Launch analyzer and roaster in parallel
 
-In a single message launch both agents (subagent types `improve-analyzer` and `improve-roaster`; if those types are not loaded, use `general-purpose` and paste the body of `.claude/agents/improve-<name>.md` as the prompt). Give each: `run`, `section`, and the paths in scope. Give the roaster only generic, non-personal context: the section's purpose and the repo paths, never profile, tracker, CV or company data.
+In a single message launch both agents (subagent types `improve-analyzer` and `improve-roaster`; if those types are not loaded, use `general-purpose` and tell it to read and follow `.claude/agents/improve-<name>.md` by absolute path). Give each: `run`, `section`, and the paths in scope. Give the roaster only generic, non-personal context: the section's purpose and the repo paths, never profile, tracker, CV or company data.
+
+**Waiting:** sub-agents finish on their own and you are notified; do not end your turn and do not declare the stage done while one is still running. A sub-agent may rewrite its file with `--replace` after a first `check` passed, so treat a file as final only once that agent has replied.
 
 ### Step 2: Validate presence
 
@@ -50,6 +52,8 @@ Score each agent's precision: (confirmed + 0.5 x partial) / judged, with notes o
 
 ### Step 4: Propose improvements
 
+Before proposing a change to a mechanism (a hook, a state file, a gate, a cache), read the code that implements it end to end, not only the lines the findings cite: a proposal built on a misread mechanism is worse than none.
+
 Group confirmed/partial findings into proposals `P-NN`: problem, concrete change (files and behavior), priority (`P0` breaks or misleads the user, `P1` real friction, `P2` polish), effort (`S`/`M`/`L`), risks. Each proposal's `based_on` lists only confirmed or partial ids. Respect `CONTRIBUTING.md`: no speculative infrastructure, one concern per proposal, no personal data in tracked files.
 
 ### Step 5: Write the verdict
@@ -65,7 +69,7 @@ node tools/improvements.mjs check --run <run> --stage verdict
 
 ### Step 1: Launch the spec writer
 
-Launch `improve-spec-writer` (or `general-purpose` with its body) with `run`, `section`, the `approved` proposal ids and the user's notes.
+Launch `improve-spec-writer` (or `general-purpose` told to read and follow `.claude/agents/improve-spec-writer.md`) with `run`, `section`, the `approved` proposal ids and the user's notes.
 
 ### Step 2: Audit spec and evals
 

@@ -547,7 +547,8 @@ function cmdVerifyEvidence(args) {
   }
   const report = { checked: results.length, ok: results.length - bad.length, problems: bad, by_finding: byFinding };
   fs.writeFileSync(path.join(runDir, "evidence-check.json"), JSON.stringify(report, null, 2) + "\n");
-  out(report);
+  process.stderr.write(`verify-evidence: checked ${report.checked}, ok ${report.ok}, bad ${bad.length}\n`);
+  out({ summary: `checked ${report.checked}, ok ${report.ok}, bad ${bad.length}`, ...report });
 }
 
 function cmdCheck(args) {

@@ -53,7 +53,7 @@ Keep the printed `run` path. With `--resume`, skip this and run `node tools/impr
 
 ## Step 2: Research and verdict (isolated orchestrator)
 
-Launch one agent of type `improve-orchestrator` (if that type is not loaded yet, use general-purpose with the body of `.claude/agents/improve-orchestrator.md` as its instructions) with: `mode: research`, the `run` path, the section and its paths. It launches the analyzer and the roaster, verifies every finding and writes `verdict.json`.
+Launch one agent of type `improve-orchestrator` (if that type is not loaded yet, use general-purpose told to read and follow `.claude/agents/improve-orchestrator.md`) with: `mode: research`, the `run` path, the section and its paths. It launches the analyzer and the roaster, verifies every finding and writes `verdict.json`.
 
 When it returns, confirm the stage yourself:
 
@@ -85,7 +85,7 @@ STOP — ask whether to build it as is, change something (then repeat Step 4 wit
 
 ## Step 6: Build (worktree)
 
-Launch one agent of type `improve-builder` (it runs with `isolation: worktree`; if the type is not loaded, use general-purpose with its body and tell it to create a linked worktree with `git worktree add ../<repo>-improve-<slug> -b improve/<slug>` first) with the `run` path and `pr: true` only if the user passed `--pr`.
+Launch one agent of type `improve-builder` (it runs with `isolation: worktree`; if the type is not loaded, use general-purpose told to read and follow `.claude/agents/improve-builder.md` and to create a linked worktree with `git worktree add ../<repo>-improve-<slug> -b improve/<slug>` first) with the `run` path and `pr: true` only if the user passed `--pr`.
 
 Confirm: `node tools/improvements.mjs check --run <run> --stage build`, then read `<run>/build.md`.
 
