@@ -174,6 +174,10 @@ ALLOWED_HOOKS: set[str] = {
     # runs this repo's tools/gate_application.py and can only keep the agent working
     # (block the stop, capped at 3 per run). No network, no other commands.
     'Stop:python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/apply_gate_stop.py',
+    # The browser submit guard (tools/submit_guard.py, /apply Step 7): stdlib Python that
+    # reads only its stdin payload and .agents/state/fill.json, never writes, makes no
+    # network call, and can only ask or deny a browser MCP tool call (never allow one).
+    'PreToolUse:python3 "$CLAUDE_PROJECT_DIR"/tools/submit_guard.py',
 }
 
 # Antigravity hooks (.agents/hooks.json), as "<Event>:<command>" strings. Same threat model

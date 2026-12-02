@@ -15,6 +15,41 @@ per-file diff commands.
 
 ### Added
 
+- **`/apply` Step 1 company research and roast before drafting.** A new `### Company Research
+  and Roast` subsection researches the employer cache-first (reviews and their trend, interview
+  experiences, layoffs, finances; every item with a date and source URL, reviews as sentiment,
+  "no reviews retrievable" when review sites block), presents **Company research** and
+  **Roast** blocks, and Step 1's STOP becomes an explicit go/no-go. Roast content never enters
+  the CV or cover letter; the Step 3 reviewer starts from the Step 1 research. Pinned by
+  `tests/test_apply_company_roast.py`.
+- **Dated, sourced roast fields in the company research cache** (`04-job-evaluation.md`
+  1.3.0): `red_flags`, `sentiment` (with `retrieval`: ok | blocked | none-found) and
+  `interview_experiences`. Older cache files stay valid but count as not researched. If you
+  keep a `04-job-evaluation.md.personal`, merge the new **Company Research Cache** schema into
+  it (`python3 tools/check_upstream_updates.py` lists it). Pinned by
+  `tests/test_company_research_roast_schema.py`.
+- **Optional `/apply` Step 7: Fill the Application Form.** On Greenhouse, Lever, Ashby,
+  Workable and Workday forms the agent re-shows the research and roast, asks go/no-go, reads
+  the form, builds a `Field | Answer | Source` table (unknowns are `ASK USER`), fills and
+  uploads the ATS-named PDFs, and stops before Submit: the user reviews and clicks Submit.
+  `/linkedin-apply`'s "Apply on company website" route hands off to it. `08-application-forms.md`
+  (1.1.0) gains an **Employer ATS forms** section with the Greenhouse/Lever field mapping; if you
+  keep an `08-application-forms.md.personal`, merge that section into it. Offline fixtures in
+  `tests/fixtures/ats_forms/`. Pinned by `tests/test_apply_form_fill_step.py` and
+  `tests/test_ats_form_fixtures.py`.
+- **Submit guard hook for browser MCP tools.** `tools/submit_guard.py`, a new PreToolUse hook in
+  `.claude/settings.json` (matcher `mcp__(playwright|agent-browser|camofox-browser)__.*`),
+  denies clicks labelled as a submit and form-submitting scripts at all times, and while
+  `tools/apply_state.py fill-start|fill-done <slug>` marks a fill in progress
+  (gitignored `.agents/state/fill.json`, separate from the `/apply` marker) also denies
+  possible-submit and unlabelled clicks, Enter/Space keys, typing with Enter and every script
+  tool. Allowlisted in `tools/security_guards.py` `ALLOWED_HOOKS`. Pinned by
+  `tests/test_submit_guard.py` and `tests/test_submit_guard_registration.py`.
+- **Form answers persisted and gated.** `/apply` Step 7 and `08-application-forms.md` write
+  answers to `documents/applications/<company>_<role>/form_answers.md` (replacing the plain
+  `.txt` file), and `tools/gate_application.py` treats an unresolved `ASK USER` row as
+  `[PENDING HUMAN REVIEW]`. Pinned by `tests/test_gate_form_answers.py`.
+
 - **`/apply` quality gate enforced by a Stop hook in Claude Code and Antigravity.** `/apply` now
   marks its run with `tools/apply_state.py start|done <slug>` (gitignored
   `.agents/state/apply.json`); `.claude/hooks/apply_gate_stop.py` runs

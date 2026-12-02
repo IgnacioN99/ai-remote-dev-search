@@ -19,10 +19,20 @@ marker for the first stopping session whose transcript shows this `start`
 command (see .claude/hooks/apply_gate_stop.py). `cwd` lets the hook tell a stop
 in the main checkout from one in a linked worktree under .claude/worktrees/.
 
+Fill-in-progress marker (separate file, separate lifecycle): /apply Step 7 calls
+`fill-start <slug>` before its first browser action and `fill-done <slug>` when the form
+fill ends for any reason. It writes .agents/state/fill.json
+  {"slug": "<company>_<role>", "started_at": "<ISO-8601 UTC>", "session_id": "<when known>"}
+which arms the strict mode of the submit guard (tools/submit_guard.py, a PreToolUse hook
+on browser MCP tools). `start`/`done` never touch fill.json and `fill-start`/`fill-done`
+never touch apply.json, so the Stop hook's marker semantics are unchanged.
+
 Usage:
   python3 tools/apply_state.py start <slug>
   python3 tools/apply_state.py done <slug>
   python3 tools/apply_state.py status
+  python3 tools/apply_state.py fill-start <slug>
+  python3 tools/apply_state.py fill-done <slug>
 
 Stdlib only. Exit 0 on success, 1 on a usage error.
 """
@@ -39,6 +49,7 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE_REL = Path(".agents") / "state" / "apply.json"
+FILL_REL = Path(".agents") / "state" / "fill.json"
 
 
 def state_path(root: Optional[Path] = None) -> Path:
@@ -109,21 +120,55 @@ def start(slug: str, root: Optional[Path] = None, session_id: Optional[str] = No
     return data
 
 
+def fill_path(root: Optional[Path] = None) -> Path:
+    return Path(root or ROOT) / FILL_REL
+
+
+def fill_start(slug: str, root: Optional[Path] = None, session_id: Optional[str] = None) -> dict:
+    data = {"slug": slug, "started_at": now_iso()}
+    if session_id:
+        data["session_id"] = session_id
+    path = fill_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return data
+
+
+def fill_done(root: Optional[Path] = None) -> bool:
+    try:
+        fill_path(root).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def main(argv: Optional[list] = None, root: Optional[Path] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("start", "done"):
+    for action in ("start", "done", "fill-start", "fill-done"):
         sub.add_parser(action).add_argument("slug", help="<company>_<role>, as in documents/applications/")
     sub.add_parser("status")
     args = parser.parse_args(argv)
 
-    if args.action in ("start", "done") and not valid_slug(args.slug):
+    if args.action != "status" and not valid_slug(args.slug):
         print(f"apply_state: invalid slug {args.slug!r} (one path segment, e.g. acme_backend-engineer)")
         return 1
 
     if args.action == "start":
         data = start(args.slug, root, session_id=session_from_env(), cwd=os.getcwd())
         print(f"apply_state: /apply in progress for {data['slug']} (started {data['started_at']})")
+        return 0
+
+    if args.action == "fill-start":
+        data = fill_start(args.slug, root, session_id=session_from_env())
+        print(f"apply_state: form fill in progress for {data['slug']} (submit guard strict mode armed)")
+        return 0
+
+    if args.action == "fill-done":
+        cleared = fill_done(root)
+        print("apply_state: form fill marker cleared" if cleared else "apply_state: no form fill in progress")
         return 0
 
     if args.action == "done":
