@@ -18,8 +18,6 @@ You are resetting parts of the job search framework back to a blank state so the
 
 **This command is destructive.** Nothing is deleted until the user explicitly confirms. Follow these steps exactly in order.
 
-**Config mode:** like the other profile commands, this command runs in a config session, so run `python3 tools/set_mode.py config --by /reset` before writing anything (see `tools/personalization_paths.json`).
-
 **Personal overlay:** every profile/data file this spec names (`CLAUDE.md`, the job-application-assistant `01-*.md` ... `09-*.md` files, `job-scraper/search-queries.md`, the master CV `cv/main_example.tex`) may have a gitignored `<file>.personal` beside it. When it exists, read it **instead of** the tracked file - it is the candidate's full copy, and the tracked file is a placeholder template. Write candidate data only to `<file>.personal`; when it is missing, create it first with `python3 tools/personal_overlay.py ensure <file>` (copies the template) and edit the copy. Never write candidate data into the tracked file.
 
 ---
@@ -97,6 +95,9 @@ Present as:
   Your job boards, role titles, domain keywords, city, and commute tiers will be
   restored to placeholders. The query structure and filter sections are preserved.
 
+- .agents/state/portals.json — [has portal on/off choices / none]
+  Your portal on/off choices are cleared; every portal goes back to its shipped default.
+
 The following files are NOT touched (they contain framework rules, not candidate data):
   - .claude/skills/job-application-assistant/03-writing-style.md
 
@@ -106,7 +107,7 @@ cv/main_example.tex.personal. This scope covers skill files only.
 
 ### If scope includes `documents`:
 
-Use Glob to list all files present in `documents/cv/`, `documents/linkedin/`, `documents/diplomas/`, `documents/references/`, `documents/projects/`, `documents/postings/`, `documents/memory/`, and `documents/applications/`. Present as:
+Use Glob to list all files present in `documents/cv/`, `documents/linkedin/`, `documents/diplomas/`, `documents/references/`, `documents/projects/`, `documents/postings/`, `documents/memory/`, and `documents/applications/`, and Bash `find documents -mindepth 1 -type f ! -name .gitkeep ! -path documents/README.md` for every other file. Present as:
 
 ```
 ## Documents reset will delete:
@@ -134,6 +135,10 @@ documents/memory/
 
 documents/applications/
   - [subfolder/filename] or "(empty)"
+
+any other file under documents/ (root files and unlisted subfolders), except documents/README.md and .gitkeep files
+  - [path] or "(none)"
+  (this includes nested backups such as documents/memory/backup-*/)
 
 documents/README.md — NOT deleted (instructions file)
 ```
@@ -263,6 +268,8 @@ Leave all other content in `.claude/skills/job-application-assistant/07-intervie
 
 Leave the rest of the file intact: the portal-CLI and search_web-fallback explanation, the Language scope note, the "organize by function, not job title" guidance, and the Language, Date, and Adapting Queries sections.
 
+**For portal on/off choices**, run `python3 tools/portal_toggle.py clear` (deletes the gitignored `.agents/state/portals.json`; the tracked portal `SKILL.md` files are never edited).
+
 ### Documents reset
 
 For each non-empty document subfolder, delete all files within it using Bash `rm`. Do not delete the folder itself, and do not delete `documents/README.md`.
@@ -276,13 +283,16 @@ rm -f documents/projects/*
 rm -f documents/postings/*
 rm -f documents/memory/*
 rm -rf documents/applications/*/
+find documents -mindepth 1 -type f ! -name .gitkeep ! -path documents/README.md -delete
 ```
+
+The `find` line also removes files at the `documents/` root, in subfolders not listed above, and nested ones the per-folder lines miss (including migration backups under `documents/memory/backup-*/`): the documents scope is a clean slate.
 
 ---
 
 ## Step 4: Confirm What Was Done and Next Steps
 
-First run `python3 tools/sync_agent_skills.py` (while still in config mode, so the generated `.agents/skills/` copies pick up this command's edits), then `python3 tools/set_mode.py operator` - also when the command stops early or fails - so the framework is read-only again.
+First run `python3 tools/sync_agent_skills.py`, so the generated `.agents/skills/` copies pick up this command's edits.
 
 After the reset is complete, report:
 
@@ -313,4 +323,8 @@ Then tell the user what to do next based on what was reset:
 
 ## Final Step: Sync the Antigravity Skill Copies
 
-This command edits files under `.claude/`. `python3 tools/sync_agent_skills.py` must run before `python3 tools/set_mode.py operator` (the confirm step above does both, in that order) so the generated `.agents/skills/` copies (used by Google Antigravity) pick up the change while the framework is still writable, and the CI drift check stays green. Do this even if the user only runs Claude Code. If the sync was skipped, run it now, then `python3 tools/set_mode.py operator` again.
+This command edits files under `.claude/`. `python3 tools/sync_agent_skills.py` must run (the confirm step above does it first) so the generated `.agents/skills/` copies (used by Google Antigravity) pick up the change, and the CI drift check stays green. Do this even if the user only runs Claude Code. If the sync was skipped, run it now.
+
+## Final Step: Drift Check
+
+Run `python3 tools/check_framework_immutable.py --report` last. If it lists paths, tell the user; do not restore or delete them yourself.

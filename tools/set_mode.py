@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Switch the main checkout between operator and config mode.
 
-    python3 tools/set_mode.py config [--by /setup]   # personalization commands, at their start
+    python3 tools/set_mode.py config [--by /add-portal]   # /add-portal, /add-template at their start
     python3 tools/set_mode.py operator               # ...and at their end (also the default)
     python3 tools/set_mode.py show
 
 The state lives in the gitignored file .agents/state/mode because PreToolUse hooks do not
 inherit environment variables the agent sets. No file means operator mode; a config state
-older than 4 hours is treated as operator, so an abandoned /setup cannot leave the framework
-writable. Config mode only unlocks the paths listed in tools/personalization_paths.json -
-it never unlocks tools/, tests/ or other framework code.
+older than 4 hours is treated as operator, so an abandoned /add-portal cannot leave the framework
+writable. Config mode only unlocks the paths listed in tools/personalization_paths.json (the
+gitignored local-* dirs) - it never unlocks tools/, tests/ or other framework code.
 
 Stdlib only. Exit 0 on success, 2 on bad usage, 1 when not inside a git repository.
 """

@@ -5,13 +5,22 @@
     python3 tools/check_framework_immutable.py --report   # ...and file a 'drift' issue (paths only)
     python3 tools/check_framework_immutable.py --hook     # Antigravity Stop hook: report on stderr,
                                                           # print {} and always exit 0
+    python3 tools/check_framework_immutable.py --claude-stop  # Claude Code Stop hook: prints at most
+                                                          # {"systemMessage": ...}, always exit 0
 
-Edit-time hooks (.claude/hooks/guard_framework.py) do not see shell writes, and Antigravity's
-hooks are best-effort, so operator commands (/scrape, /rank, /apply) run this as their final
-step. Drift = `git status` entries on framework paths (tracked files, or new non-ignored files
-under tools/, .claude/, .agents/, tests/, .github/, .githooks/, templates/, AGENTS.md, CLAUDE.md)
-that tools/personalization_paths.json does not exempt via 'drift_exempt' (profile/config docs, enabled:
-toggles, brand-new portal/template dirs). Changes to existing portal/template code are drift.
+The edit-time hook (.claude/hooks/guard_framework.py) cannot see writes made inside
+interpreters or scripts, and Antigravity's hooks are best-effort, so every user-facing command
+runs this as its final step, and both runtimes run it as a Stop hook after every turn.
+
+Two lists, both failing the check (exit 1):
+- Framework drift: `git status` entries on framework paths (tracked files, or new non-ignored
+  files under tools/, .claude/, .agents/, tests/, .github/, .githooks/, templates/, AGENTS.md,
+  CLAUDE.md) that tools/personalization_paths.json does not exempt via 'drift_exempt'. A new
+  portal/template dir outside the gitignored local-* namespace is drift
+  (tools/migrate_local_extensions.py moves it).
+- Untracked, not ignored (outside framework dirs): e.g. cv/*.cls or a root-level notes file. In
+  the main checkout only gitignored paths are writable. These names can be personal, so they
+  are never passed to report_issue.py: --report files framework drift only.
 
 PII scan (tools/pii_scan.py): every new/modified file under a framework dir (drift or not,
 main checkout or worktree) is scanned for candidate identity terms from the gitignored profile;
@@ -71,6 +80,42 @@ def find_drift(info: fp.RepoInfo) -> list[tuple[str, str]]:
             continue
         drift.append((xy, rel))
     return drift
+
+
+def untracked_outside_framework(info: fp.RepoInfo) -> list[str]:
+    """Untracked, non-ignored paths outside the framework dirs (ignored files never appear)."""
+    return [rel for xy, rel in porcelain_entries(info) if xy == "??" and not fp.in_framework_dir(rel)]
+
+
+def _is_new_extension_dir(xy: str, rel: str) -> bool:
+    parts = rel.split("/")
+    if xy != "??":
+        return False
+    return (parts[:2] == [".agents", "skills"] and len(parts) > 3) or (parts[0] == "templates" and len(parts) > 3)
+
+
+def group_by_top(paths: list[str]) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {}
+    for rel in sorted(paths):
+        top = rel.split("/", 1)[0] + "/" if "/" in rel else "(repo root)"
+        groups.setdefault(top, []).append(rel)
+    return groups
+
+
+DRIFT_FIX = (
+    "Operator mode must not change the framework. Move wanted changes to a linked worktree "
+    "(git worktree add ../ai-job-search-issue-<n> -b fix/issue-<n>), then `git restore <path>` "
+    "here (delete untracked files). Report it with --report or tools/report_issue.py --kind drift."
+)
+EXTENSION_FIX = (
+    "New portal/template dirs outside the gitignored local-* namespace: move them with "
+    "python3 tools/migrate_local_extensions.py (dry run; --apply after review)."
+)
+UNTRACKED_FIX = (
+    "Only gitignored paths are writable in the main checkout: move each file to a gitignored "
+    "location (scratch/, documents/, a temp dir outside the repo), delete it, or add a "
+    ".gitignore rule through a worktree PR."
+)
 
 
 def report(drift: list[tuple[str, str]], root: Path) -> int:
@@ -150,25 +195,76 @@ def run(args: argparse.Namespace) -> int:
         return 0
     try:
         drift = find_drift(info)
+        untracked = untracked_outside_framework(info)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"check_framework_immutable: {exc}", file=sys.stderr)
         return 2
     pii_warning(info)
-    if not drift:
+    if not drift and not untracked:
         print(f"check_framework_immutable: OK (main checkout, mode: {fp.read_mode(info.toplevel)})")
         return 0
-    print(f"check_framework_immutable: {len(drift)} framework path(s) changed in the main checkout:")
-    for xy, rel in drift:
-        print(f"  {xy} {rel}")
-    print(
-        "Operator mode must not change the framework. Move wanted changes to a linked worktree "
-        "(git worktree add ../ai-job-search-issue-<n> -b fix/issue-<n>), then `git restore <path>` "
-        "here (delete untracked files). Report it with --report or tools/report_issue.py --kind drift."
-    )
+    if drift:
+        print(f"check_framework_immutable: {len(drift)} framework path(s) changed in the main checkout:")
+        for xy, rel in drift:
+            print(f"  {xy} {rel}")
+        print(DRIFT_FIX)
+        if any(_is_new_extension_dir(xy, rel) for xy, rel in drift):
+            print(EXTENSION_FIX)
+    if untracked:
+        print(f"untracked, not ignored (outside framework dirs): {len(untracked)} path(s)")
+        for top, paths in group_by_top(untracked).items():
+            print(f"  {top}")
+            for rel in paths:
+                print(f"    {rel}")
+        print(UNTRACKED_FIX)
     if args.report:
-        rc = report(drift, info.toplevel)
-        print(f"report_issue.py exit code: {rc} (0 filed/queued, 2 refused, 1 error)")
+        if drift:
+            # Framework paths only: untracked user-area names can be personal.
+            rc = report(drift, info.toplevel)
+            print(f"report_issue.py exit code: {rc} (0 filed/queued, 2 refused, 1 error)")
+        else:
+            print("--report: no framework drift, nothing filed (untracked user-area paths are never reported).")
     return 1
+
+
+def claude_stop_message(start: Path) -> str | None:
+    """The Claude Code Stop hook's systemMessage, or None when there is nothing to say."""
+    info = fp.repo_info(start)
+    if info is None or info.is_linked_worktree:
+        return None
+    drift = find_drift(info)
+    untracked = untracked_outside_framework(info)
+    if not drift and not untracked:
+        return None
+    lines = ["check_framework_immutable (main checkout):"]
+    if drift:
+        lines.append(f"{len(drift)} framework path(s) changed:")
+        lines += [f"  {xy.strip() or 'M'} {rel}" for xy, rel in drift]
+        lines.append(DRIFT_FIX)
+        if any(_is_new_extension_dir(xy, rel) for xy, rel in drift):
+            lines.append(EXTENSION_FIX)
+    if untracked:
+        lines.append(f"untracked, not ignored (outside framework dirs): {len(untracked)} path(s)")
+        lines += [f"  {rel}" for rel in sorted(untracked)]
+        lines.append(UNTRACKED_FIX)
+    return "\n".join(lines)
+
+
+def claude_stop() -> int:
+    """Claude Code Stop hook: never blocks, never loops, never files an issue; exit 0 always."""
+    try:
+        sys.stdin.read()  # the Stop payload is not needed; malformed input is fine
+    except Exception:
+        pass
+    msg = None
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            msg = claude_stop_message(Path(__file__).resolve().parent)
+    except Exception as exc:  # fail open: a Stop hook must never break the session
+        print(f"check_framework_immutable: stop hook error {exc!r}", file=sys.stderr)
+    if msg:
+        print(json.dumps({"systemMessage": msg}))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -177,7 +273,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", default=None, help="repository path (default: this script's repo)")
     ap.add_argument("--hook", action="store_true",
                     help="Antigravity Stop hook: report on stderr, print {} on stdout, always exit 0")
+    ap.add_argument("--claude-stop", action="store_true",
+                    help="Claude Code Stop hook: print only {\"systemMessage\": ...} when something "
+                         "is listed, always exit 0, never file an issue")
     args = ap.parse_args(argv)
+    if args.claude_stop:
+        return claude_stop()
     if not args.hook:
         return run(args)
     # Report-only and non-blocking: never files an issue, never keeps the agent running.

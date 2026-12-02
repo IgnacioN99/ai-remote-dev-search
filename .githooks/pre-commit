@@ -7,12 +7,12 @@ Activate once per clone:  git config core.hooksPath .githooks   (see SETUP.md)
    for the candidate's identity terms (name, email, phone, handles) from the gitignored
    profile via tools/pii_scan.py. A hit blocks the commit, printing counts and paths only.
    Override deliberately with ALLOW_PII_COMMIT=1 (e.g. a false positive on a common word).
-2. Framework files: development belongs in a linked worktree (git-dir != git-common-dir),
-   where this check allows everything. In the main checkout a commit may only touch
-   personalization paths listed in tools/personalization_paths.json (portal enabled: toggles,
-   new portals and templates); profile data lives in gitignored *.personal files and is never
-   committed. Override deliberately with ALLOW_FRAMEWORK_COMMIT=1, e.g. when merging reviewed
-   branches into master.
+2. Main checkout (git-dir == git-common-dir): every staged path blocks the commit. Personal
+   data, state and outputs live in gitignored paths, user portals and templates in the
+   gitignored .agents/skills/local-*/ and templates/*/local-*/, so nothing there is ever
+   committed. Framework development belongs in a linked worktree, where this check allows
+   everything. Override deliberately with ALLOW_FRAMEWORK_COMMIT=1, e.g. when merging reviewed
+   branches into master (the PII check above still runs; ALLOW_PII_COMMIT stays separate).
 Stdlib only; fails open with a warning on internal errors.
 """
 
@@ -86,17 +86,17 @@ def main() -> int:
     info = fp.repo_info(root)
     if info is None or info.is_linked_worktree:
         return 0
-    entries = fp.load_personalization(root)
-    blocked = [p for p in staged if not fp.matches_personalization(entries, p)]
-    if not blocked:
+    if not staged:
         return 0
-    print("pre-commit: framework files staged in the MAIN checkout:", file=sys.stderr)
-    for p in blocked:
+    print("pre-commit: the MAIN checkout commits nothing; staged paths:", file=sys.stderr)
+    for p in staged:
         print(f"  {p}", file=sys.stderr)
     print(
-        "Commit framework changes from a linked worktree instead "
-        "(git worktree add ../ai-job-search-issue-<n> -b fix/issue-<n>), or report the problem with "
-        "python3 tools/report_issue.py. To override deliberately: ALLOW_FRAMEWORK_COMMIT=1 git commit ...",
+        "Personal data and outputs belong in gitignored paths; your own portals and templates in "
+        "the gitignored .agents/skills/local-*/ and templates/*/local-*/. Framework changes go in a "
+        "linked worktree (git worktree add ../ai-job-search-issue-<n> -b fix/issue-<n>) or via "
+        "python3 tools/report_issue.py. To override deliberately, e.g. when merging reviewed "
+        "branches: ALLOW_FRAMEWORK_COMMIT=1 git commit ...",
         file=sys.stderr,
     )
     return 1

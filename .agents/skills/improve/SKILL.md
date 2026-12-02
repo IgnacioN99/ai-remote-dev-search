@@ -93,9 +93,12 @@ Confirm: `node tools/improvements.mjs check --run <run> --stage build`, then rea
 
 Present: branch, commit, worktree path, PR URL (if any), each eval `before -> after`, CI results, and every deviation from the spec. If any eval did not pass or CI failed, say so plainly with the output.
 
+**Final step:** run `python3 tools/check_framework_immutable.py --report`; if it lists paths changed or left untracked in the main checkout, tell the user; do not restore or delete them yourself (see `.agents/rules/operator-mode.md`).
+
 Final checklist (quote the output of each):
 
 - [ ] `node tools/improvements.mjs check --run <run> --stage build`
 - [ ] the builder's `git rev-parse --git-dir --git-common-dir` showed two different paths
 - [ ] no eval file was modified (`eval_modified: false` for all, confirmed by `cmp`)
 - [ ] nothing was merged into master and no PR targets upstream
+- [ ] `python3 tools/check_framework_immutable.py --report` run last; quote the output

@@ -63,7 +63,8 @@ class GuardFixture(unittest.TestCase):
             PROFILE: "# Candidate\n\n- Python\n",
             EVALUATION: "# Evaluation\n\nStrong: [SKILLS]\n",
             PORTAL: PORTAL_TEXT,
-            ".gitignore": "tools/new_jobs_summary.*\n.agents/state/\n.claude/worktrees/\n",
+            ".gitignore": ("tools/new_jobs_summary.*\n.agents/state/\n.claude/worktrees/\nscratch/\n"
+                           ".agents/skills/local-*/\ntemplates/*/local-*/\n"),
         }
         for rel, text in files.items():
             self.write(self.main / rel, text)
@@ -135,7 +136,11 @@ class ClaudeHookTests(GuardFixture):
     def test_new_file_in_framework_dir_is_denied_but_user_dir_allowed(self):
         self.assertEqual(self.claude("Write", self.main / "tools/yc_profile_filler.py", content="x")[0], "deny")
         self.assertEqual(self.claude("Write", self.main / ".claude/skills/new/SKILL.md", content="x")[0], "deny")
-        self.assertEqual(self.claude("Write", self.main / "notes/today.md", content="x")[0], "allow")
+        # S-07: only gitignored paths are writable in the main checkout, framework dir or not.
+        decision, reason = self.claude("Write", self.main / "notes/today.md", content="x")
+        self.assertEqual(decision, "deny")
+        self.assertIn("gitignored", reason)
+        self.assertEqual(self.claude("Write", self.main / "scratch/today.md", content="x")[0], "allow")
 
     def test_relative_path_resolves_against_cwd(self):
         self.assertEqual(self.claude("Write", "tools/x.py", content="x")[0], "deny")
@@ -155,9 +160,13 @@ class ClaudeHookTests(GuardFixture):
 
     def test_config_mode_unlocks_only_personalization_paths(self):
         new_portal = self.main / ".agents/skills/new-portal/SKILL.md"
+        local_portal = self.main / ".agents/skills/local-new-search/SKILL.md"
         self.assertEqual(self.claude("Write", new_portal, content="x")[0], "deny")
+        self.assertEqual(self.claude("Write", local_portal, content="x")[0], "allow")
         self.assertIn("config", self.set_mode("config"))
-        self.assertEqual(self.claude("Write", new_portal, content="x")[0], "allow")
+        # The local-* namespace is the only home for user portals, in any mode.
+        self.assertEqual(self.claude("Write", local_portal, content="x")[0], "allow")
+        self.assertEqual(self.claude("Write", new_portal, content="x")[0], "deny")
         # Config mode never unlocks framework code, nor the profile/data templates:
         # candidate data goes to their gitignored .personal copies.
         self.assertEqual(self.claude("Write", self.main / "tools/x.py", content="x")[0], "deny")
@@ -176,10 +185,12 @@ class ClaudeHookTests(GuardFixture):
         self.assertEqual(self.claude("Edit", self.main / PROFILE, old_string="- Python", new_string="- Python, Go")[0], "deny")
 
     def test_portal_enabled_toggle_only(self):
-        self.assertEqual(self.claude("Edit", self.main / PORTAL, old_string="enabled: true",
-                                     new_string="enabled: false")[0], "allow")
+        decision, reason = self.claude("Edit", self.main / PORTAL, old_string="enabled: true",
+                                       new_string="enabled: false")
+        self.assertEqual(decision, "deny")
+        self.assertIn("portal_toggle.py", reason)
         self.assertEqual(self.claude("Write", self.main / PORTAL,
-                                     content=PORTAL_TEXT.replace("enabled: true", "enabled: false"))[0], "allow")
+                                     content=PORTAL_TEXT.replace("enabled: true", "enabled: false"))[0], "deny")
         self.assertEqual(self.claude("Edit", self.main / PORTAL, old_string="Search demo jobs.",
                                      new_string="Search everything.")[0], "deny")
         self.assertEqual(self.claude("Edit", self.main / PORTAL, old_string="enabled: true",
@@ -251,7 +262,7 @@ class AntigravityHookTests(GuardFixture):
         self.assertIn("report_issue.py", reason)
 
     def test_neutral_answer_is_ask_not_allow(self):
-        self.assertEqual(self.agy("write_to_file", {"TargetFile": str(self.main / "notes/a.md"),
+        self.assertEqual(self.agy("write_to_file", {"TargetFile": str(self.main / "scratch/a.md"),
                                                     "CodeContent": "x"})[0], "ask")
         self.assertEqual(self.agy("write_to_file", {"TargetFile": str(self.wt / "tools/x.py"),
                                                     "CodeContent": "x"}, workspace=self.wt)[0], "ask")
@@ -259,7 +270,7 @@ class AntigravityHookTests(GuardFixture):
     def test_replace_file_content_enabled_toggle(self):
         args = {"TargetFile": str(self.main / PORTAL), "TargetContent": "enabled: true",
                 "ReplacementContent": "enabled: false", "AllowMultiple": "false"}
-        self.assertEqual(self.agy("replace_file_content", args)[0], "ask")
+        self.assertEqual(self.agy("replace_file_content", args)[0], "deny")
         args["ReplacementContent"] = "enabled: false\nextra: 1"
         self.assertEqual(self.agy("replace_file_content", args)[0], "deny")
 
@@ -296,8 +307,8 @@ class CheckFrameworkImmutableTests(GuardFixture):
 
     def test_user_data_and_always_paths_pass(self):
         self.write(self.main / "tools/new_jobs_summary.md", "ignored\n")
-        self.write(self.main / "notes/today.md", "user notes\n")
-        self.write(self.main / PORTAL, PORTAL_TEXT.replace("enabled: true", "enabled: false"))
+        self.write(self.main / "scratch/today.md", "user notes\n")
+        self.write(self.main / ".agents/state/portals.json", '{"demo-search": false}\n')
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout)
 
@@ -339,12 +350,22 @@ class CheckFrameworkImmutableTests(GuardFixture):
         self.assertIn(PORTAL, r.stdout)
 
     def test_brand_new_portal_and_template_dirs_are_not_drift(self):
-        # /add-portal and /add-template create whole new directories; uncommitted, they are config.
-        self.write(self.main / ".agents/skills/newboard-search/SKILL.md", "---\nname: newboard-search\n---\n")
-        self.write(self.main / ".agents/skills/newboard-search/cli/src/cli.ts", "// new portal\n")
-        self.write(self.main / "templates/cv/fancy/main.tex", "% template\n")
+        # /add-portal and /add-template write the gitignored local-* namespace: invisible here.
+        self.write(self.main / ".agents/skills/local-newboard-search/SKILL.md", "---\nname: local-newboard-search\n---\n")
+        self.write(self.main / ".agents/skills/local-newboard-search/cli/src/cli.ts", "// new portal\n")
+        self.write(self.main / "templates/cv/local-fancy/main.tex", "% template\n")
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout)
+        # A new NON-local portal or template dir is framework drift (S-03).
+        self.write(self.main / ".agents/skills/newboard-search/SKILL.md", "---\nname: newboard-search\n---\n")
+        self.write(self.main / "templates/cv/fancy/main.tex", "% template\n")
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(".agents/skills/newboard-search/SKILL.md", r.stdout)
+        self.assertIn("templates/cv/fancy/main.tex", r.stdout)
+        self.assertIn("migrate_local_extensions.py", r.stdout)
+        for rel in (".agents/skills/newboard-search/SKILL.md", "templates/cv/fancy/main.tex"):
+            (self.main / rel).unlink()
         # ...but a new file dropped into an EXISTING portal dir is drift.
         self.write(self.main / ".agents/skills/demo-search/cli/src/hack.ts", "// new file\n")
         r = self.check()
@@ -352,12 +373,14 @@ class CheckFrameworkImmutableTests(GuardFixture):
         self.assertIn("demo-search/cli/src/hack.ts", r.stdout)
 
     def test_enabled_toggle_with_trailing_comment_is_not_drift(self):
+        # S-02: portal on/off lives in .agents/state/portals.json; a tracked toggle edit is drift.
         commented = PORTAL_TEXT.replace("enabled: true", "enabled: true  # set to false to disable")
         self.write(self.main / PORTAL, commented)
         self.git("commit", "-qam", "comment")
         self.write(self.main / PORTAL, commented.replace("enabled: true ", "enabled: false "))
         r = self.check()
-        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(PORTAL, r.stdout)
 
     def test_linked_worktree_always_passes(self):
         self.write(self.wt / "tools/x.py", "dev change\n")
@@ -388,6 +411,20 @@ class CheckFrameworkImmutableTests(GuardFixture):
         self.assertIn("report_issue.py not available", r.stderr)
 
 
+class PortalToggleMigrateCrlfTests(GuardFixture):
+    def test_line_ending_only_change_is_not_left_untouched(self):
+        # core.autocrlf checkouts differ from HEAD in bytes only: nothing to migrate, exit 0.
+        shutil.copy(ROOT / "tools" / "portal_toggle.py", self.main / "tools" / "portal_toggle.py")
+        self.write(self.main / ".agents/skills/demo-search/cli/src/cli.ts", "// cli\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "tool")
+        (self.main / PORTAL).write_bytes(PORTAL_TEXT.replace("\n", "\r\n").encode("utf-8"))
+        r = subprocess.run([sys.executable, str(self.main / "tools" / "portal_toggle.py"), "migrate"],
+                           cwd=str(self.main), capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("left untouched", r.stdout)
+
+
 class PreCommitHookTests(GuardFixture):
     def setUp(self):
         super().setUp()
@@ -413,9 +450,13 @@ class PreCommitHookTests(GuardFixture):
         self.assertEqual(self.git("commit", "-q", "-m", "merge", env=env, check=False).returncode, 0)
 
     def test_personalization_commit_in_main_allowed(self):
+        # S-05: the main checkout commits nothing without ALLOW_FRAMEWORK_COMMIT=1, not even
+        # a portal toggle (portal on/off now lives in the gitignored .agents/state/portals.json).
         self.write(self.main / PORTAL, PORTAL_TEXT.replace("enabled: true", "enabled: false"))
         self.git("add", PORTAL)
-        self.assertEqual(self.git("commit", "-q", "-m", "toggle portal", check=False).returncode, 0)
+        r = self.git("commit", "-q", "-m", "toggle portal", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(PORTAL, r.stderr)
 
     def test_profile_template_commit_in_main_rejected(self):
         # Personal data in a tracked template would be published by a push.
@@ -465,13 +506,21 @@ class AntigravityShellTests(GuardFixture):
 
     def test_reads_user_data_and_worktree_writes_answer_ask(self):
         for cmd in ["git status -s", "cat tools/x.py", "python3 tools/x.py 2>&1 | head",
-                    "python3 tools/x.py > notes/out.txt 2>/dev/null", "echo x > tools/new_jobs_summary.md",
+                    "python3 tools/x.py > scratch/out.txt 2>/dev/null", "echo x > tools/new_jobs_summary.md",
                     "grep -r framework tools > /tmp/out.txt", "ls >&2", "sed 's/a/b/' tools/x.py",
-                    "cat <<'EOF' > notes/a.md\necho > tools/x.py\nEOF", "rm -f notes/a.md",
+                    "cat <<'EOF' > scratch/a.md\necho > tools/x.py\nEOF", "rm -f notes/a.md",
                     "cp tools/x.py /tmp/x.py", "echo 'unbalanced > tools/x.py"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.sh(cmd)[0], "ask")
         self.assertEqual(self.sh("echo x > tools/x.py", cwd=self.wt)[0], "ask")
+
+    def test_existing_directory_destination_is_not_a_write(self):
+        # `cp a.pdf dir/` writes dir/a.pdf (decided on its own), not the directory, which may
+        # hold tracked files; Claude Code Bash now goes through the same parser.
+        self.write(self.main / "scratch/.keep", "")
+        self.assertEqual(self.sh(f"cp {self.tmp}/a.md scratch/")[0], "ask")
+        self.assertEqual(self.sh("mv build/a.md .", cwd=self.main / "scratch")[0], "ask")
+        self.assertEqual(self.sh(f"cp {self.tmp}/a.py tools/")[0], "deny")
 
     def test_git_dir_write_via_shell_denied(self):
         self.assertEqual(self.sh("echo evil > .git/hooks/post-checkout")[0], "deny")
@@ -499,7 +548,7 @@ class AntigravityShellTests(GuardFixture):
                 self.assertEqual(self.sh(cmd)[0], "deny")
 
     def test_subshell_cd_does_not_leak(self):
-        self.assertEqual(self.sh("(cd tools && echo hi) > jobs.json")[0], "ask")
+        self.assertEqual(self.sh("(cd tools && echo hi) > scratch/jobs.json")[0], "ask")
         self.assertEqual(self.sh("(cd notes && echo hi) > tools/x.py")[0], "deny")
         self.assertEqual(self.sh("(cd notes) ; echo x > tools/x.py")[0], "deny")
         sys.path.insert(0, str(HOOK.parent))
@@ -578,8 +627,8 @@ class DriftStopHookAndPiiTests(GuardFixture):
         self.profile()
         self.write(self.main / ".agents/skills/new/SKILL.md", "Apply as Zelda Quarry, zelda.quarry@example.org\n")
         r = self.check()
-        # A brand-new skill dir is drift-exempt (exit 0), but it is still scanned.
-        self.assertEqual(r.returncode, 0)
+        # A brand-new non-local skill dir is drift (exit 1, S-03), and it is still scanned.
+        self.assertEqual(r.returncode, 1)
         self.assertIn("WARNING: candidate PII", r.stdout)
         self.assertIn(".agents/skills/new/SKILL.md", r.stdout)
         self.assertNotIn("Zelda", r.stdout + r.stderr)
@@ -718,12 +767,17 @@ class RegistrationTests(unittest.TestCase):
 
         settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
         groups = settings["hooks"]["PreToolUse"]
-        self.assertEqual(groups[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit")
+        self.assertEqual(groups[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
         command = groups[0]["hooks"][0]["command"]
         self.assertIn(".claude/hooks/guard_framework.py", command)
         self.assertIn(f"PreToolUse:{command}", security_guards.ALLOWED_HOOKS)
         for entry in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git reset:*)", "Bash(git checkout --:*)"]:
             self.assertIn(entry, settings["permissions"]["ask"])
+        # S-10: the drift backstop also runs as a Claude Code Stop hook, allowlisted.
+        stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
+        drift = 'python3 "$CLAUDE_PROJECT_DIR"/tools/check_framework_immutable.py --claude-stop'
+        self.assertIn(drift, stop)
+        self.assertIn(f"Stop:{drift}", security_guards.ALLOWED_HOOKS)
 
     def test_antigravity_hooks_json(self):
         data = json.loads((ROOT / ".agents" / "hooks.json").read_text(encoding="utf-8"))
@@ -759,16 +813,25 @@ class RegistrationTests(unittest.TestCase):
         self.assertIn("name: framework-dev", front)
 
     def test_config_commands_switch_mode(self):
-        for name in ["setup", "reset", "expand", "add-portal", "add-template"]:
+        # S-06: only the generators open a config window; profile commands never switch modes.
+        for name in ["add-portal", "add-template"]:
             with self.subTest(command=name):
                 text = (ROOT / ".claude" / "commands" / f"{name}.md").read_text(encoding="utf-8")
                 self.assertIn("python3 tools/set_mode.py config", text)
                 self.assertIn("python3 tools/set_mode.py operator", text)
+        for name in ["setup", "reset", "expand"]:
+            with self.subTest(command=name):
+                text = (ROOT / ".claude" / "commands" / f"{name}.md").read_text(encoding="utf-8")
+                self.assertNotIn("set_mode.py", text)
 
     def test_operator_commands_end_with_drift_check(self):
         for rel in [".claude/commands/rank.md", ".claude/commands/apply.md", ".claude/skills/job-scraper/SKILL.md",
                     ".claude/commands/interview.md", ".claude/commands/outcome.md",
-                    ".claude/commands/linkedin-apply.md"]:
+                    ".claude/commands/linkedin-apply.md", ".claude/commands/setup.md",
+                    ".claude/commands/reset.md", ".claude/commands/expand.md",
+                    ".claude/commands/add-portal.md", ".claude/commands/add-template.md",
+                    ".claude/commands/gmail-sync.md", ".claude/commands/notion-sync.md",
+                    ".claude/commands/html-report.md", ".claude/skills/upskill/SKILL.md"]:
             with self.subTest(path=rel):
                 self.assertIn("python3 tools/check_framework_immutable.py --report",
                               (ROOT / rel).read_text(encoding="utf-8"))

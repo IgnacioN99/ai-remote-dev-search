@@ -203,6 +203,10 @@ If this run pushed the count of applications with a **final** `outcome.md` statu
 8. **Read-only against Gmail itself.** This command reads and classifies; it does not label, archive, or delete anything in the user's mailbox.
 9. **All state is personal data.** `gmail_sync/state.json`, `job_search_tracker.csv`, and `documents/applications/**` are gitignored; keep them out of commits.
 
+**Final step:** run `python3 tools/check_framework_immutable.py --report`; if it lists paths changed or left untracked in the main checkout, tell the user; do not restore or delete them yourself (see `.agents/rules/operator-mode.md`).
+
+---
+
 ## Final checklist
 
 Before ending the turn, confirm each item in your reply:
@@ -211,3 +215,4 @@ Before ending the turn, confirm each item in your reply:
 - [ ] `outcome.md` Notes appended, never rewritten
 - [ ] `gmail_sync/state.json` updated with every processed message ID and `last_sync`
 - [ ] Closing summary presented (written, skipped, offers awaiting a decision, stale)
+- [ ] `python3 tools/check_framework_immutable.py --report` run last; quote the output

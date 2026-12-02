@@ -12,11 +12,13 @@ disable-model-invocation: true
 
 You are helping the user register their own CV or cover letter template with the AI Job Search framework — LaTeX, Typst, or any other toolchain that compiles to PDF from the command line. The framework ships with moderncv (banking style) for CVs and a custom `cover.cls` for cover letters. This command lets the user swap in their own template: store the template files, capture usage instructions (source extension, compile command, fonts, style rules, page limits), verify the template compiles, and wire it into the `/apply` workflow so every future application uses it.
 
+Its output is local to this machine: templates go to the gitignored `templates/<type>/local-<name>/` (not backed up by git, never shipped upstream, and upstream never ships a `local-*` name, so it cannot collide with a future shipped template). To publish a template in your fork, build it on a branch in a linked worktree (`git worktree add ../ai-job-search-template-<name> -b template/<name>`) without the `local-` prefix and open a PR on the fork. To propose it upstream, use `python3 tools/report_issue.py --kind improvement`.
+
 `$ARGUMENTS` may contain a subcommand, a file path, or nothing.
 
 Follow these steps **in order**.
 
-**Config mode:** this command writes tracked personalization files, so run `python3 tools/set_mode.py config --by /add-template` before writing anything (see `tools/personalization_paths.json`).
+**Config mode:** run `python3 tools/set_mode.py config --by /add-template` before writing anything. Its only grant is the `templates/*/local-*/` dir (see `tools/personalization_paths.json`); with the shipped `.gitignore` that dir is gitignored, so every other path stays read-only in the main checkout.
 
 **Personal overlay:** every profile/data file this spec names (`CLAUDE.md`, the job-application-assistant `01-*.md` ... `09-*.md` files, `job-scraper/search-queries.md`, the master CV `cv/main_example.tex`) may have a gitignored `<file>.personal` beside it. When it exists, read it **instead of** the tracked file - it is the candidate's full copy, and the tracked file is a placeholder template. Write candidate data only to `<file>.personal`; when it is missing, create it first with `python3 tools/personal_overlay.py ensure <file>` (copies the template) and edit the copy. Never write candidate data into the tracked file.
 
@@ -24,6 +26,7 @@ Follow these steps **in order**.
 
 ## Step 0: Parse Arguments
 
+- First run the migration dry run `python3 tools/migrate_local_extensions.py`. If it lists candidates (templates or portals created before the `local-*` namespace, sitting untracked in the checkout), STOP: show them, and run `python3 tools/migrate_local_extensions.py --apply` only after the user says yes.
 - If `$ARGUMENTS` contains `--list`: run **List Mode** below and stop.
 - If `$ARGUMENTS` contains `--use <name>`: run **Switch Mode** below, then continue to **Step 5: Activate** with the resolved template metadata. `--use default` deactivates any custom template and restores the stock guidance (see Step 5).
 - If `$ARGUMENTS` contains a file path or @-mentioned file: treat it as the template source and carry it into Step 1.
@@ -31,7 +34,7 @@ Follow these steps **in order**.
 
 ### List Mode
 
-Use Glob with `templates/**/TEMPLATE.md` to find registered templates. For each, read the manifest and print a table:
+Run `find templates -name TEMPLATE.md` (Bash; gitignore-agnostic, so the gitignored `local-*` templates are found) to list registered templates. For each, read the manifest and print a table:
 
 ```
 ## Registered Templates
@@ -48,7 +51,7 @@ A template is **active** if `05-cv-templates.md` (CV) or `06-cover-letter-templa
 If `$ARGUMENTS` contains `--use <name>`:
 
 1. If `<name>` is `default`, skip template resolution and continue to Step 5 with `default` as the activation target.
-2. Use Glob with `templates/**/TEMPLATE.md` and find manifests whose parent folder name exactly matches `<name>`.
+2. Run `find templates -name TEMPLATE.md` and find manifests whose parent folder name is exactly `local-<name>` (if the user typed the full `local-...` folder name, strip the prefix to get `<name>`).
 3. If no manifest matches, stop and say the template is not registered. Suggest `/add-template --list` to see available names.
 4. If more than one manifest matches, stop and list the matching manifest paths. Ask the user to rename one of the templates; activation must be unambiguous.
 5. Read the matching `TEMPLATE.md` and extract:
@@ -60,8 +63,8 @@ If `$ARGUMENTS` contains `--use <name>`:
    - **Fonts:** the full font summary line
 6. Derive the template folder from the manifest path and verify `template<source-extension>` exists in the same folder. If it is missing, stop with an error; the template registration is incomplete.
 7. Derive `<type>` for Step 5 from the manifest path:
-   - `templates/cv/<name>/TEMPLATE.md` -> `cv`
-   - `templates/cover_letters/<name>/TEMPLATE.md` -> `cover_letters`
+   - `templates/cv/local-<name>/TEMPLATE.md` -> `cv`
+   - `templates/cover_letters/local-<name>/TEMPLATE.md` -> `cover_letters`
 8. Continue to Step 5 using the resolved `<name>`, `<type>`, `<source-extension>`, `<compile-command>`, engine/toolchain label, font summary, page limit, template skeleton path, and manifest path. Do not re-run Steps 1-4; `--use` switches an already-registered template.
 
 ---
@@ -86,7 +89,7 @@ Interview the user for the metadata that `/apply` needs to use the template corr
 
 Collect:
 
-1. **Name** - short kebab-case identifier (e.g. `awesome-cv`, `classic-serif`). Must not collide with an existing folder in `templates/`.
+1. **Name** - short kebab-case identifier (e.g. `awesome-cv`, `classic-serif`). The template's folder and full name is `local-<name>` (e.g. `local-awesome-cv`): the `local-` prefix is the gitignored namespace for your own templates. Must not collide with an existing folder in `templates/<type>/`.
 2. **Source extension** - the main file's extension (`.tex`, `.typ`, ...), inferred from the provided source file.
 3. **Compile command** - the full command `/apply` and Step 4's test compile will run, using `<file>` (no extension) as the placeholder for the output basename:
    - **`.tex` source**: infer the engine the same way as before - if the source uses `fontspec` or loads font files by path, it requires `xelatex` or `lualatex`; tell the user this rather than letting them pick `pdflatex`. Render as `rm -f <file>.pdf && mkdir -p build && lualatex -interaction=nonstopmode -output-directory=build <file>.tex && mv build/<file>.pdf ./` (or the appropriate engine).
@@ -107,8 +110,8 @@ Collect:
 
 Create the template folder:
 
-- CV: `templates/cv/<name>/`
-- Cover letter: `templates/cover_letters/<name>/`
+- CV: `templates/cv/local-<name>/`
+- Cover letter: `templates/cover_letters/local-<name>/`
 
 Write into it:
 
@@ -118,7 +121,7 @@ Write into it:
 4. **`TEMPLATE.md`** - the manifest. Use exactly this format:
 
 ```markdown
-# Template: <name>
+# Template: local-<name>
 
 - **Type:** CV | Cover letter
 - **Source extension:** .tex | .typ | ...
@@ -150,7 +153,7 @@ Never register a template without a successful test compile. Templates that "loo
 1. Copy `template<source-extension>` to a scratch file in the same folder (e.g. `_compile_test.tex` or `_compile_test.typ`) and fill every `[PLACEHOLDER]` with realistic dummy data (name, contact line, one education entry, one job entry with 3 bullets — enough content to exercise the layout).
 2. Compile with the declared compile command, substituting `_compile_test` for `<file>`:
    ```bash
-   cd templates/<type>/<name> && <declared compile command with <file> -> _compile_test>
+   cd templates/<type>/local-<name> && <declared compile command with <file> -> _compile_test>
    ```
 3. If the compile fails: show the user the relevant error lines, diagnose (missing font file, wrong engine/command, missing class or package), fix what you can (e.g. font path values), and re-compile. If the fix needs input only the user has (a missing font file, a license-restricted class), ask for it and wait.
 4. On success, confirm a PDF was produced and Read it to check the layout renders sensibly (no overlapping text, fonts loaded, page count matches the declared page limit for the dummy content). Record any surprises in the manifest's "Known pitfalls".
@@ -170,12 +173,12 @@ Insert (or replace, if one exists) this block immediately after the file's H1 ti
 
 ```markdown
 <!-- BEGIN ACTIVE-TEMPLATE (managed by /add-template - do not edit by hand) -->
-> **Active template override: `<name>`**
+> **Active template override: `local-<name>`**
 >
 > A custom template is active. Where this block conflicts with the stock guidance below, this block wins. Structural advice below (tailoring, page-budget, cutting rules) still applies.
 >
-> - **Template skeleton:** `templates/<type>/<name>/template<source-extension>` — use this as the structural reference instead of the stock template
-> - **Manifest:** `templates/<type>/<name>/TEMPLATE.md` — read this for style rules and known pitfalls before drafting
+> - **Template skeleton:** `templates/<type>/local-<name>/template<source-extension>` — use this as the structural reference instead of the stock template
+> - **Manifest:** `templates/<type>/local-<name>/TEMPLATE.md` — read this for style rules and known pitfalls before drafting
 > - **Source extension:** `<source-extension>` (not `.tex` unless the template's own toolchain is LaTeX)
 > - **Compile command:** `<the full declared command>` (not the command named in the stock guidance below — `/apply`'s compile step must use this instead). Run it from the output directory. If it redirects to `build/`, the log is in `build/`, and `/apply`'s Step 5e cleanup must delete that `build/` folder too
 > - **Fonts:** <font summary, including any path note for bundled fonts>
@@ -198,9 +201,9 @@ First run `python3 tools/sync_agent_skills.py` (while still in config mode, so t
 
 Present a summary:
 
-> **Template `<name>` registered and activated.**
+> **Template `local-<name>` registered and activated.**
 >
-> - Files: `templates/<type>/<name>/` (skeleton, manifest<, class/package files><, fonts>)
+> - Files: `templates/<type>/local-<name>/` (skeleton, manifest<, class/package files><, fonts>)
 > - Test compile: passed with `<compile command>` (<N> page(s))
 > - `/apply` will now draft <CVs | cover letters> from this template.
 >
@@ -208,12 +211,18 @@ Present a summary:
 > - `/add-template --list` — see all registered templates
 > - `/add-template --use <other-name>` — switch templates
 > - `/add-template --use default` — go back to the stock <moderncv | cover.cls> template
+>
+> The template is local to this machine (gitignored, not backed up by git). To share it, rebuild it on a worktree branch without the `local-` prefix and open a PR on your fork, or propose it upstream with `python3 tools/report_issue.py --kind improvement`.
 
 ---
 
 ## Final Step: Sync the Antigravity Skill Copies
 
 This command edits files under `.claude/`. `python3 tools/sync_agent_skills.py` must run before `python3 tools/set_mode.py operator` (the confirm step above does both, in that order) so the generated `.agents/skills/` copies (used by Google Antigravity) pick up the change while the framework is still writable, and the CI drift check stays green. Do this even if the user only runs Claude Code. If the sync was skipped, run it now, then `python3 tools/set_mode.py operator` again.
+
+## Final Step: Drift Check
+
+After the last `set_mode.py operator`, run `python3 tools/check_framework_immutable.py --report`. If it lists paths, tell the user; do not restore or delete them yourself.
 
 ---
 

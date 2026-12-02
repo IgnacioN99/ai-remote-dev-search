@@ -10,9 +10,12 @@ Definitions:
   framework development happens - nothing here restricts it.
 - Framework file: tracked by git, or untracked-and-not-ignored under a framework dir
   (FRAMEWORK_PREFIXES). Gitignored outputs are user data even inside tools/ or .claude/skills/.
-- Personalization paths (tools/personalization_paths.json): tracked files commands write by
-  design. 'config' entries are allowed only while .agents/state/mode is 'config'; 'always'
-  entries in any mode (optionally restricted to changed lines matching a regex).
+- Writable in the main checkout: only untracked, gitignored paths (is_gitignored_output).
+  Tracked files and untracked non-ignored paths anywhere need a grant.
+- Personalization paths (tools/personalization_paths.json): the only grants. 'config' entries
+  are allowed only while .agents/state/mode is 'config' (the gitignored local-* namespace of
+  /add-portal and /add-template); 'always' entries in any mode (optionally restricted to
+  changed lines matching a regex). The shipped file has no 'always' entry.
 
 Stdlib only.
 """
@@ -129,6 +132,11 @@ def in_framework_dir(rel: str) -> bool:
     return rel in FRAMEWORK_ROOT_FILES or rel.startswith(FRAMEWORK_PREFIXES)
 
 
+def is_gitignored_output(info: RepoInfo, rel: str) -> bool:
+    """True for an untracked, gitignored path: the only kind the main checkout accepts freely."""
+    return not is_tracked(info, rel) and is_ignored(info, rel)
+
+
 def is_framework(info: RepoInfo, rel: str) -> bool:
     if is_tracked(info, rel):
         return True
@@ -229,19 +237,13 @@ def personalization_allows(
     return False, ""
 
 
-def matches_personalization(entries: list[dict], rel: str) -> bool:
-    """Any personalization glob matches, regardless of mode (used for commits of user config)."""
-    return any(glob_to_regex(e["glob"]).match(rel) for e in entries)
-
-
 def drift_exempt(info: "RepoInfo", entries: list[dict], rel: str, untracked: bool) -> bool:
     """True if a changed path in the main checkout is user config rather than framework drift.
 
-    Per matching entry's 'drift_exempt': True -> always exempt (profile/config docs);
-    'lines' -> exempt only if every changed line vs HEAD matches the entry's 'lines' regex;
-    'new_dir' -> exempt only an untracked file inside a brand-new directory (first 'dir_depth'
-    path segments) that has no tracked files, i.e. a portal/template just created by a config
-    command. Changes to existing tracked code under the same glob stay drift.
+    Per matching entry's 'drift_exempt': True -> always exempt;
+    'lines' -> exempt only if every changed line vs HEAD matches the entry's 'lines' regex.
+    The shipped personalization_paths.json uses neither: user portals and templates live in
+    the gitignored local-* namespace, which never shows up in `git status`.
     """
     for entry in entries:
         if not glob_to_regex(entry["glob"]).match(rel):
@@ -260,13 +262,5 @@ def drift_exempt(info: "RepoInfo", entries: list[dict], rel: str, untracked: boo
             pat = re.compile(entry["lines"])
             delta = changed_lines(old.stdout, new)
             if delta and all(pat.match(line) for line in delta):
-                return True
-        if rule == "new_dir" and untracked:
-            parts = rel.split("/")
-            depth = int(entry.get("dir_depth", 3))
-            if len(parts) <= depth:
-                continue
-            top = "/".join(parts[:depth])
-            if not _git(["ls-files", "--", top], info.toplevel).stdout.strip():
                 return True
     return False

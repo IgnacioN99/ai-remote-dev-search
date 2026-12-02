@@ -160,6 +160,10 @@ The sync contract is tool-agnostic; only the two sections marked *(Notion bindin
 
 Like the portal skills, tool bindings beyond this Notion reference live in forks, where their maintainers can test them against a live workspace.
 
+**Final step:** run `python3 tools/check_framework_immutable.py --report`; if it lists paths changed or left untracked in the main checkout, tell the user; do not restore or delete them yourself (see `.agents/rules/operator-mode.md`).
+
+---
+
 ## Final checklist
 
 Before ending the turn, confirm each item in your reply:
@@ -168,3 +172,4 @@ Before ending the turn, confirm each item in your reply:
 - [ ] Only filenames synced for CVs and cover letters
 - [ ] `job_scraper/notion_sync.json` updated with `last_sync`
 - [ ] Report presented, with every failed page and its error
+- [ ] `python3 tools/check_framework_immutable.py --report` run last; quote the output

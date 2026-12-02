@@ -56,7 +56,9 @@ class Registration(unittest.TestCase):
         framework = [e for e in entries
                      if any(h.get("command") == GUARD_FRAMEWORK for h in e.get("hooks", []))]
         self.assertEqual(len(framework), 1)
-        self.assertEqual(framework[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit")
+        # The operator-mode guard also covers Bash (shell writes) since the
+        # operator-flows change; security_guards.REQUIRED_GUARD_TOOLS pins the set.
+        self.assertEqual(framework[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
         stop = json.loads(SETTINGS.read_text(encoding="utf-8"))["hooks"]["Stop"]
         self.assertIn('python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/apply_gate_stop.py',
                       [h["command"] for e in stop for h in e["hooks"]])

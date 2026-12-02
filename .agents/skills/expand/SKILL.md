@@ -17,8 +17,6 @@ You are enriching the candidate profile by discovering competencies hidden in do
 
 Follow these steps **exactly in order**. Do not skip steps.
 
-**Config mode:** like the other profile commands, this command runs in a config session, so run `python3 tools/set_mode.py config --by /expand` before writing anything (see `tools/personalization_paths.json`).
-
 **Personal overlay:** every profile/data file this spec names (`CLAUDE.md`, the job-application-assistant `01-*.md` ... `09-*.md` files, `job-scraper/search-queries.md`, the master CV `cv/main_example.tex`) may have a gitignored `<file>.personal` beside it. When it exists, read it **instead of** the tracked file - it is the candidate's full copy, and the tracked file is a placeholder template. Write candidate data only to `<file>.personal`; when it is missing, create it first with `python3 tools/personal_overlay.py ensure <file>` (copies the template) and edit the copy. Never write candidate data into the tracked file.
 
 ---
@@ -213,8 +211,6 @@ For each addition, add a brief source annotation in a comment or parenthetical: 
 
 ## Step 6: Summary Report
 
-Run `python3 tools/set_mode.py operator` first - also when the command stops early or fails - so the framework is read-only again.
-
 After writing, present:
 
 ```
@@ -235,6 +231,10 @@ After writing, present:
 ### Needs manual review
 [Any items that were ambiguous, partially readable, or where web lookup returned no clear syllabus]
 ```
+
+## Final Step: Drift Check
+
+Run `python3 tools/check_framework_immutable.py --report` last - also when the command stops early or fails. If it lists paths, tell the user; do not restore or delete them yourself.
 
 ---
 
