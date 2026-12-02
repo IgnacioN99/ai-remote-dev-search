@@ -330,7 +330,7 @@ python3 tools/doctor.py
 
 ### 3. Install CLI search dependencies:
 ```bash
-for tool in himalayas-search torre-search waas-search entra-search remotive-search silverdev-search getonbrd-search freehire-search linkedin-search company-careers-search; do
+for tool in himalayas-search torre-search waas-search entra-search remotive-search silverdev-search getonbrd-search freehire-search linkedin-search company-careers-search arbeitnow-search hackernews-search hiringcafe-search remoterocketship-search wellfound-search wttj-search; do
   (cd .agents/skills/$tool/cli && bun install)
 done
 ```
