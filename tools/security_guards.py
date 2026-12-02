@@ -76,6 +76,7 @@ ALLOWED_PERMISSIONS = {
     # that the Stop hook below reads. No network, no other files.
     "Bash(python tools/apply_state.py:*)",
     "Bash(python3 tools/apply_state.py:*)",
+    "Bash(node tools/improvements.mjs:*)",
     "Bash(pdftotext:*)",
 }
 

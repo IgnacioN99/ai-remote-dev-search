@@ -104,6 +104,7 @@ The procedures live in the commands; this file holds the profile they read.
 - **New application:** `/apply <posting-url-or-text>` - fit evaluation first, then the tailored CV (exactly 2 pages) and cover letter (exactly 1 page), compile, ATS export, the blocking `python3 tools/gate_application.py <company>_<role>` gate, and the tracker row. Its Step 5 is the canonical compile/page/ATS procedure and its Step 6 the canonical verification checklist.
 - **Any CV or cover-letter create or edit** (even one bullet, even outside `/apply`): run `/apply` Step 5 (compile, layout, ATS, export, gate) and the Step 6 checklist before presenting it.
 - **Find and triage jobs:** `/scrape`, then `/rank`. **Interviews:** `/interview <company>`. **Results:** `/outcome`.
+- **Improve the framework itself:** `/improve <section>` - isolated orchestrator, analyzer + roaster, verified verdict, spec + evals, worktree builder; files under the gitignored `improvements/`, written only through `node tools/improvements.mjs`.
 - **Upload names:** send recruiters and ATS portals only the exported `<CandidateName>_CV.pdf` / `<CandidateName>_CoverLetter.pdf` copies (optionally `_<Company>`), never the internal `main_*`/`cover_*` files.
 - When a CV or cover letter mentions agentic coding or AI tooling, name **Claude Code** explicitly.
 

@@ -27,6 +27,7 @@ When the user types `/X` (or asks for X's workflow in words), **load skill `X` f
 | `/add-portal` | `.agents/skills/add-portal/SKILL.md` | Scaffold a new portal search CLI |
 | `/add-template` | `.agents/skills/add-template/SKILL.md` | Register a custom CV / cover letter template |
 | `/reset` | `.agents/skills/reset/SKILL.md` | Reset profile data (destructive, confirm first) |
+| `/improve` | `.agents/skills/improve/SKILL.md` | Framework improvement loop: analyze, roast, verify, spec + evals, build in a worktree |
 | (no slash) | `.agents/skills/job-application-assistant/SKILL.md` | Ad-hoc questions about a posting, CV, cover letter |
 
 Portal skills (`.agents/skills/*-search/`) are tools for `/scrape`; use one directly only when the user names that portal.
