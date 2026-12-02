@@ -150,3 +150,6 @@ candidate_profile.json
 *.local.json
 
 
+
+# /improve run folders (tools/improvements.mjs): analyzer output may quote personal files.
+improvements/

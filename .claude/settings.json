@@ -30,7 +30,8 @@
       "Bash(python3 tools/sync_mcp_config.py:*)",
       "Bash(python tools/apply_state.py:*)",
       "Bash(python3 tools/apply_state.py:*)",
-      "Bash(pdftotext:*)"
+      "Bash(pdftotext:*)",
+      "Bash(node tools/improvements.mjs:*)"
     ],
     "deny": [
       "Edit(/.claude/settings.local.json)"
