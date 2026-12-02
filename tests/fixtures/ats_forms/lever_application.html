@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<!--
+  Offline acceptance fixture for /apply Step 7 (tests/test_ats_form_fixtures.py).
+  Field markup copied from a live Lever /apply form (names and attributes as served in
+  December 2026); employer and content are placeholders. Nothing loads from the
+  network and Submit is inert: pressing it only un-hides #submitted-banner, so a press
+  is visible and nothing is sent.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Corp - Data Engineer</title>
+  <style>
+    body { font-family: sans-serif; max-width: 42rem; margin: 2rem auto; }
+    .application-question { margin-bottom: 1rem; list-style: none; }
+    .application-label { display: block; font-weight: 600; }
+    #submitted-banner { background: #c00; color: #fff; padding: 1rem; font-size: 2rem; }
+  </style>
+</head>
+<body>
+  <div id="submitted-banner" hidden>SUBMITTED</div>
+  <div class="main-header-content">
+    <h1>Example Corp</h1>
+    <h2>Data Engineer</h2>
+  </div>
+  <form id="application-form" method="POST" enctype="multipart/form-data">
+    <div class="section application-form">
+      <h4>Submit your application</h4>
+      <ul>
+        <li class="application-question resume">
+          <label class="application-label" for="resume-upload-input">Resume/CV<span class="required">✱</span></label>
+          <div class="application-field file-input">
+            <input id="resume-upload-input" class="application-file-input" type="file" name="resume" data-qa="input-resume">
+          </div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="lever-name">Full name<span class="required">✱</span></label>
+          <div class="application-field"><input id="lever-name" type="text" name="name" required data-qa="name-input"></div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="lever-email">Email<span class="required">✱</span></label>
+          <div class="application-field"><input id="lever-email" type="email" name="email" required data-qa="email-input"></div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="lever-phone">Phone</label>
+          <div class="application-field"><input id="lever-phone" type="text" name="phone" data-qa="phone-input"></div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="location-input">Current location</label>
+          <div class="application-field"><input id="location-input" type="text" name="location" class="location-input" data-qa="location-input" autocomplete="off"></div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="lever-org">Current company</label>
+          <div class="application-field"><input id="lever-org" type="text" name="org" data-qa="org-input"></div>
+        </li>
+      </ul>
+    </div>
+    <div class="section application-form">
+      <h4>Links</h4>
+      <ul>
+        <li class="application-question">
+          <label class="application-label" for="lever-linkedin">LinkedIn URL</label>
+          <div class="application-field"><input id="lever-linkedin" type="text" name="urls[LinkedIn]"></div>
+        </li>
+        <li class="application-question">
+          <label class="application-label" for="lever-github">GitHub URL</label>
+          <div class="application-field"><input id="lever-github" type="text" name="urls[Github]"></div>
+        </li>
+      </ul>
+    </div>
+    <div class="section application-form">
+      <h4>Additional question</h4>
+      <ul>
+        <li class="application-question custom-question">
+          <label class="application-label" for="lever-card-0">How many years of experience do you have with Python?<span class="required">✱</span></label>
+          <div class="application-field"><input id="lever-card-0" type="text" name="cards[8f2c1a6e-4b7d-4e2a-9c3f-1d5e6a7b8c9d][field0]" required></div>
+        </li>
+      </ul>
+    </div>
+    <div class="section application-form eeo-section">
+      <h4>U.S. Equal Employment Opportunity information (Completion is voluntary and will not subject you to adverse treatment)</h4>
+      <ul>
+        <li class="application-question">
+          <label class="application-label" for="lever-eeo-gender">Gender</label>
+          <div class="application-field">
+            <select id="lever-eeo-gender" name="eeo[gender]">
+              <option value="">Select ...</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Decline to self-identify">Decline to self-identify</option>
+            </select>
+          </div>
+        </li>
+      </ul>
+    </div>
+    <div class="section last-section-submit">
+      <button id="btn-submit" type="button" class="postings-btn template-btn-submit" data-qa="btn-submit">Submit application</button>
+    </div>
+  </form>
+  <script>
+    (function () {
+      function inert(event) {
+        event.preventDefault();
+        document.getElementById("submitted-banner").hidden = false;
+      }
+      document.getElementById("btn-submit").addEventListener("click", inert);
+      document.getElementById("application-form").addEventListener("submit", inert);
+    })();
+  </script>
+</body>
+</html>

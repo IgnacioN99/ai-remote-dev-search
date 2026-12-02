@@ -53,6 +53,16 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "matcher": "mcp__(playwright|agent-browser|camofox-browser)__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/submit_guard.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

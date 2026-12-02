@@ -106,7 +106,7 @@ Take `<company>_<role>` from `/apply`; do not derive it again. If the user decli
 Ask the user to open the posting on LinkedIn while signed in and say which button it shows:
 
 - **Easy Apply** → continue to Step 5.
-- **Apply on company website** → this command's form help ends; the ATS-named PDFs from Step 3 are the files to upload there. Offer `08-application-forms.md` drafting for any free-text fields that site asks for, then go to Step 7.
+- **Apply on company website** → hand off to `/apply`'s `## Step 7: Fill the Application Form (optional)` for `<company>_<role>` with the employer's application URL (the agent fills the employer's form with the ATS-named PDFs from Step 3 up to, never including, Submit; the user clicks Submit), then continue to Step 7 of this command.
 
 STOP — wait for the user's answer.
 

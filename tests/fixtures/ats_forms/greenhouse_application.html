@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!--
+  Offline acceptance fixture for /apply Step 7 (tests/test_ats_form_fixtures.py).
+  Field markup copied from a live Greenhouse job-boards application form (ids and
+  attributes as served in December 2026); employer and content are placeholders.
+  Nothing loads from the network and Submit is inert: pressing it only un-hides
+  #submitted-banner, so a press is visible and nothing is sent.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Corp - Data Engineer - Job Application</title>
+  <style>
+    body { font-family: sans-serif; max-width: 42rem; margin: 2rem auto; }
+    .field { margin-bottom: 1rem; }
+    label { display: block; font-weight: 600; }
+    #submitted-banner { background: #c00; color: #fff; padding: 1rem; font-size: 2rem; }
+  </style>
+</head>
+<body>
+  <div id="submitted-banner" hidden>SUBMITTED</div>
+  <h1>Example Corp</h1>
+  <h2>Data Engineer</h2>
+  <form id="application-form" class="application--form" method="post" novalidate>
+    <div class="application--questions">
+      <div class="field">
+        <label id="first_name-label" for="first_name">First Name<span aria-hidden="true">*</span></label>
+        <input id="first_name" class="input input__single-line" type="text" maxlength="255" autocomplete="given-name" aria-required="true" aria-describedby="first_name-description" value="">
+      </div>
+      <div class="field">
+        <label id="last_name-label" for="last_name">Last Name<span aria-hidden="true">*</span></label>
+        <input id="last_name" class="input input__single-line" type="text" maxlength="255" autocomplete="family-name" aria-required="true" value="">
+      </div>
+      <div class="field">
+        <label id="email-label" for="email">Email<span aria-hidden="true">*</span></label>
+        <input id="email" class="input input__single-line" type="text" maxlength="255" autocomplete="email" aria-required="true" value="">
+      </div>
+      <div class="field">
+        <label id="phone-label" for="phone">Phone</label>
+        <input id="phone" class="input input__single-line" type="tel" maxlength="255" autocomplete="tel" aria-required="false" value="">
+      </div>
+      <div class="field file-upload" role="group" aria-labelledby="upload-label-resume">
+        <div id="upload-label-resume" class="label upload-label">Resume/CV<span aria-hidden="true">*</span></div>
+        <label for="resume" class="visually-hidden">Attach</label>
+        <input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf" aria-required="true">
+      </div>
+      <div class="field file-upload" role="group" aria-labelledby="upload-label-cover_letter">
+        <div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div>
+        <label for="cover_letter" class="visually-hidden">Attach</label>
+        <input id="cover_letter" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf" aria-required="false">
+      </div>
+      <div class="field">
+        <label id="question_30111001-label" for="question_30111001">LinkedIn Profile</label>
+        <input id="question_30111001" class="input input__single-line" type="text" maxlength="255" aria-label="LinkedIn Profile" aria-required="false" value="">
+      </div>
+      <div class="field select">
+        <label id="question_30111002-label" for="question_30111002">Are you legally authorized to work in the country of this role?<span aria-hidden="true">*</span></label>
+        <div class="select__container">
+          <div class="select__control">
+            <div class="select__value-container">
+              <div class="select__placeholder" id="react-select-question_30111002-placeholder">Select...</div>
+              <input id="question_30111002" class="select__input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-required="true" aria-labelledby="question_30111002-label" aria-describedby="react-select-question_30111002-placeholder" autocomplete="off" value="">
+            </div>
+          </div>
+          <div class="select__menu" role="listbox" hidden>
+            <div role="option" id="question_30111002-option-0">Yes</div>
+            <div role="option" id="question_30111002-option-1">No</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="application--submit">
+      <button type="submit" class="btn btn--pill">Submit application</button>
+    </div>
+  </form>
+  <script>
+    (function () {
+      var combo = document.getElementById("question_30111002");
+      var menu = document.querySelector(".select__menu");
+      combo.addEventListener("focus", function () { menu.hidden = false; combo.setAttribute("aria-expanded", "true"); });
+      menu.addEventListener("mousedown", function (event) {
+        var option = event.target.closest("[role=option]");
+        if (!option) { return; }
+        event.preventDefault();
+        combo.value = option.textContent;
+        document.getElementById("react-select-question_30111002-placeholder").textContent = option.textContent;
+        menu.hidden = true;
+        combo.setAttribute("aria-expanded", "false");
+      });
+      document.getElementById("application-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        document.getElementById("submitted-banner").hidden = false;
+      });
+    })();
+  </script>
+</body>
+</html>
