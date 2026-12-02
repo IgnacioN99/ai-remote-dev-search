@@ -1,5 +1,5 @@
 ---
-framework_version: 1.1.0
+framework_version: 1.2.0
 ---
 
 # Application Form Fields
@@ -101,6 +101,12 @@ Prefer the version that **maps the candidate's problem onto the employer's probl
 - **Ashby:** a single-page React form; standard fields are labelled by name (Name, Email, Resume), custom questions follow, and file inputs sit behind an upload button. Read labels from the snapshot rather than ids.
 - **Workable:** a multi-section single page with an optional resume parser that pre-fills fields; re-check every pre-filled value against the answer table.
 - **Workday:** an account wall (create account / sign in) and a multi-page wizard. Hand the account step to the user, then fill page by page, advancing with Save and Continue and re-reading each page; the final page is a Review with Submit, which stays the user's.
+
+## Field type: stack-experience question
+
+Covers "Do you have experience with <language>?" and "How many years of <language>?".
+
+Answer the literal question truthfully first: "No", or "0 years" when no dated role in the profile used it (years come only from dated roles, as `/linkedin-apply` Step 6 derives them). Then add one sentence of grounded transferable evidence, naming Claude Code where agentic delivery is part of that evidence, within the field's limit. A yes/no field gets the literal answer only; never round a no up to a yes.
 
 ## Output format
 

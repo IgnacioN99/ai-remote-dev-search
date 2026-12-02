@@ -20,7 +20,9 @@ Selection and projection follow Step 1's existing rules exactly (status
 filter, tracker exclusion, focus filter, `--limit`/`--all`); the write-back
 follows Step 4's existing rules exactly (the `location` -> `location_verdict`
 legacy migration, the deadline null-is-not-a-correction rule, verbatim
-strengths/gaps persistence, idempotent skip of already-ranked entries); the
+strengths/gaps persistence, the optional `stack_gap` string stored when the
+scoring agent returned one and dropped on a re-score without it, idempotent
+skip of already-ranked entries); the
 sweep follows rule 6 exactly (defensive date parsing, an absent deadline left
 alone, `--all` making a retired entry revivable).
 
@@ -311,6 +313,11 @@ def cmd_apply(args) -> int:
             value = result.get(field)
             if isinstance(value, list):
                 entry[field] = [str(b) for b in value][:3]
+        stack_gap = result.get("stack_gap")
+        if isinstance(stack_gap, str) and stack_gap.strip():
+            entry["stack_gap"] = stack_gap.strip()
+        else:
+            entry.pop("stack_gap", None)
 
         parsed = parse_iso(entry.get("deadline"))
         rows.append(
@@ -330,6 +337,7 @@ def cmd_apply(args) -> int:
                 "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),
+                "stack_gap": entry.get("stack_gap"),
             }
         )
 

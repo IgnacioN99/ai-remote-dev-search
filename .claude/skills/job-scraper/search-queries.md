@@ -31,6 +31,8 @@ Queries are grouped by priority. Write **each category in every language from yo
 
 These match your strongest and most desired career direction.
 
+Name the function in Priority 1 queries (for example Backend Engineer, Full-stack Developer, API Engineer) without a programming-language keyword: a language keyword narrows discovery to one stack, and a different stack is scored, not filtered. Optionally add AI-native / agentic variants (for example "AI-native engineer", "agentic coding") as extra query lines.
+
 ```
 site:[YOUR_JOB_BOARD] "[YOUR_PRIMARY_JOB_TITLE_1]" [YOUR_CITY]
 site:[YOUR_JOB_BOARD] "[YOUR_PRIMARY_JOB_TITLE_2]" [YOUR_CITY]

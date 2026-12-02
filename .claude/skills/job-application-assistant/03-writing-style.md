@@ -1,5 +1,5 @@
 ---
-framework_version: 1.2.0
+framework_version: 1.3.0
 ---
 
 # Writing Style Guide
@@ -88,7 +88,7 @@ The cover letter is **not a CV repetition**. It should be forward-looking:
 ## Language for Different Role Types
 
 ### Technical/ML roles
-- Lead with programming languages, ML frameworks, specific model architectures
+- Lead with engineering outcomes and the stack evidence the profile holds (languages, ML frameworks and model architectures by name)
 - Mention datasets, data volumes, pipeline complexity
 - Include independent projects
 
@@ -103,6 +103,16 @@ The cover letter is **not a CV repetition**. It should be forward-looking:
 ### Leadership/Senior roles
 - Lead with project management, mentoring, course development
 - Frame advanced degrees as evidence of independent project delivery
+
+## Stack-gap framing
+
+When a core or listed programming language or framework the posting names is not in the profile:
+
+1. Name the gap plainly (for example "I have not used Go in production").
+2. Name the closest grounded language or paradigm from the profile.
+3. Cite one grounded example of spec-driven or agent-validated delivery (written specs, tests or evals, review of Claude Code output) with its outcome, plus the transferable engineering capabilities the posting needs, each backed by profile evidence.
+
+Never claim that the language does not matter, or that you can work in any language, without a grounded example; technical reviewers read it as naive. Never imply experience with a language the profile does not ground (fabrication).
 
 ## Multi-language Applications
 - Default to the language of the job posting

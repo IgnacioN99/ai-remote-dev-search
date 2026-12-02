@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.1
+framework_version: 1.0.2
 ---
 
 # Interview Preparation Guide
@@ -45,7 +45,7 @@ Keep answers to 1-2 minutes. Be specific. End with what you learned or would do 
 > [PREPARE YOUR ANSWER - be honest, forward-looking, no negativity about former employer]
 
 ### "You don't have [specific skill/experience]."
-> [PREPARE YOUR ANSWER - acknowledge the gap, bridge to adjacent experience, show willingness to learn]
+> [PREPARE YOUR ANSWER - state the gap plainly, name the closest grounded experience, then give one concrete example of delivering in an unfamiliar stack (for example spec- and test-driven work with Claude Code) if the profile has one, and how you would close the gap]
 
 ### "Where do you see yourself in 5 years?"
 > [PREPARE YOUR ANSWER - show ambition aligned with the role's growth path]

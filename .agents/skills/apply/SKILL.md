@@ -54,6 +54,8 @@ Read the evaluation framework:
 - `.claude/skills/job-application-assistant/04-job-evaluation.md`
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`
 
+Apply 04's programming-language rule: a core language not in the profile costs at most one band and is an honest gap, never a Fundamental mismatch; the Language Gate covers human (spoken/written) languages only.
+
 Using the framework from `.claude/skills/job-application-assistant/04-job-evaluation.md`, evaluate the job posting against the candidate's profile. If the salary lookup tool is configured, run:
 
 ```bash
@@ -133,6 +135,7 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - **Every requirement the posting states gets addressed - matched or honestly gapped, never silently omitted.** A stated requirement the candidate lacks (a tool, a clearance, years of experience) is acknowledged with an honest bridge ("not in my daily toolkit yet; a natural extension of X"), because omission reads as hiding once an interviewer asks. Build the requirement list from Step 1 and check both drafts against it before Step 3.
 - **Engage nice-to-haves by name** where the profile supports honest adjacency (e.g. "conceptually aligned with <named tool>"), and use the posting's own term over a synonym wherever it is truthfully applicable - including in CV section headings (a posting hiring for "MLOps" should find a heading containing "MLOps", not only a paraphrase).
 - **Address stated logistics and prerequisites** in the cover letter where the posting raises them: security clearance willingness, start date or availability, commute or location fit, and the posting's reference/job ID where one exists. When the employer operates across several countries, a truthful language-capabilities sentence mapped to their footprint is high-value targeting.
+- A programming language or framework the posting names that is not in the profile follows `.claude/skills/job-application-assistant/03-writing-style.md`'s Stack-gap framing: stated plainly, bridged with grounded transferable work, never implied as experience.
 
 *In both filenames below, `<company>_<role>` is derived by the **Subfolder naming** rule in `documents/README.md` — the same rule `/outcome` Step 1.4 uses for the archive folder, so a `/` or other path character in a company or role name can never split the filename across directories.*
 
@@ -142,6 +145,7 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - Tailor the profile statement and experience bullets to the specific role
 - Reframe skills and achievements to match job requirements
 - Keep to 2 pages
+- Keep every programming language the profile grounds in the skills line by its literal name, even when the posting names none of them (`.claude/skills/job-application-assistant/05-cv-templates.md`, Relevance-weighted cutting)
 - **Grounding Audit:** Before writing to disk, audit all tailored bullet points against the union of three sources: `.claude/skills/job-application-assistant/01-candidate-profile.md` + the master CV (`<MASTER_CV>`) + `CLAUDE.md`'s Candidate Profile section to verify that all dates, roles, and metrics match exactly (zero profile drift or fabrication).
 
 ### Cover Letter (`cover_letters/cover_<company>_<role><COVER_EXT>`)
@@ -359,12 +363,13 @@ Failures here are template-level problems: fix them in the `<CV_EXT>` source (e.
 
 | Keyword | Priority | Status | Note |
 |---------|----------|--------|------|
-| ... | required/preferred | covered / synonym-only / missing (have it) / missing (gap) | where it appears, or why absent |
+| ... | required/preferred | covered / synonym-only / missing (have it) / missing (gap) / missing (gap) - stack | where it appears, or why absent |
 
 - **covered** — the term appears (verbatim or trivial inflection).
 - **synonym-only** — the concept is present under a different term. If the posting's exact term is truthfully applicable per the profile, prefer the posting's term (ATS keyword matches are often literal).
 - **missing (have it)** — the profile shows the candidate genuinely has this skill but the CV never says it: add it where it fits naturally, preferring experience bullets (concrete evidence) over the profile statement, then re-run 5a–5c.
 - **missing (gap)** — a genuine gap: leave it missing. **Never stuff keywords** (same honesty rule as the reviewer's): a gap gets acknowledged in the cover letter's framing, not hidden in the CV.
+- **missing (gap) - stack** - a programming language or framework the posting names that the profile does not ground: leave it missing from the CV; the cover letter addresses it with `.claude/skills/job-application-assistant/03-writing-style.md`'s Stack-gap framing.
 
 
 > **Note:** A multi-word phrase reported missing may be a punctuation-spacing artifact between extractors (pypdf sometimes inserts spaces around punctuation that Poppler does not). Re-check against the other extractor before concluding the text is absent.
@@ -422,6 +427,7 @@ Report each item as pass/fail:
 - [ ] Skills and experience bullets are reframed to the job requirements
 - [ ] Every stated requirement is addressed, with gaps acknowledged honestly
 - [ ] Nice-to-haves are named where the profile supports them
+- [ ] Any programming language or framework the posting names that is not in the profile is stated as a gap, never implied as experience
 
 **Consistency and quality**
 - [ ] CV follows the 2-page moderncv/banking format (or the active template); cover letter uses `cover.cls` and the `06` structure

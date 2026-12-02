@@ -107,6 +107,37 @@ KNOWN_TECH_STACKS = [
     "jest", "tailwind", "stimulus", "turbo", "sidekiq", "claude code", "llm", "ai"
 ]
 
+# Alias spellings that name the same technology; canonical(x) maps each to one form.
+TECH_ALIASES = {"golang": "go", "postgres": "postgresql", "nodejs": "node", "node.js": "node", "k8s": "kubernetes"}
+
+
+def canonical(tech: str) -> str:
+    return TECH_ALIASES.get(tech, tech)
+
+
+def _tech_forms(tech: str) -> List[str]:
+    """Every spelling of a tech: itself, its canonical form and all aliases of that form."""
+    canon = canonical(tech)
+    forms = {tech, canon}
+    forms.update(alias for alias, target in TECH_ALIASES.items() if target == canon)
+    return sorted(forms)
+
+
+def _skill_matches_tech(skill: str, tech: str) -> bool:
+    """Whole-token match of a posting tech against one profile skill.
+
+    'java' never matches 'JavaScript' and 'go' never matches 'Django'; 'rest' matches
+    'REST APIs' and 'node' matches 'Node.js'. The profile skill is never tested as a
+    substring of the posting token.
+    """
+    skill = " ".join(skill.lower().split())
+    if canonical(skill) == canonical(tech):
+        return True
+    for form in _tech_forms(tech):
+        if re.search(r"(?<![a-z0-9+#.])" + re.escape(form) + r"(?![a-z0-9+#])", skill):
+            return True
+    return False
+
 
 def slugify(text: str) -> str:
     if not text:
@@ -259,9 +290,9 @@ def analyze_skill_match(posting_text: str) -> Dict[str, List[str]]:
 
     for t in techs:
         t_low = t.lower()
-        if any(t_low == c or t_low in c or c in t_low for c in primary):
+        if any(_skill_matches_tech(c, t_low) for c in primary):
             direct_matches.append(t)
-        elif any(t_low == c or t_low in c or c in t_low for c in secondary):
+        elif any(_skill_matches_tech(c, t_low) for c in secondary):
             adjacent.append(t)
         else:
             gaps.append(t)
@@ -353,7 +384,7 @@ def build_deterministic_brief(
     gap_str = ", ".join(analysis["gaps"]) if analysis["gaps"] else "No obvious skill gaps detected"
     doc.append(f"- **Direct Core Matches:** {direct_str}")
     doc.append(f"- **Secondary / Adjacent Skills:** {adj_str}")
-    doc.append(f"- **Potential Gaps / Out-of-Scope Technologies:** {gap_str}")
+    doc.append(f"- **Not in profile (state honestly; bridge with transferable work):** {gap_str}")
     doc.append("")
 
     # Section 5: Key Tailoring Angles
