@@ -411,6 +411,20 @@ class CheckFrameworkImmutableTests(GuardFixture):
         self.assertIn("report_issue.py not available", r.stderr)
 
 
+class PortalToggleMigrateCrlfTests(GuardFixture):
+    def test_line_ending_only_change_is_not_left_untouched(self):
+        # core.autocrlf checkouts differ from HEAD in bytes only: nothing to migrate, exit 0.
+        shutil.copy(ROOT / "tools" / "portal_toggle.py", self.main / "tools" / "portal_toggle.py")
+        self.write(self.main / ".agents/skills/demo-search/cli/src/cli.ts", "// cli\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "tool")
+        (self.main / PORTAL).write_bytes(PORTAL_TEXT.replace("\n", "\r\n").encode("utf-8"))
+        r = subprocess.run([sys.executable, str(self.main / "tools" / "portal_toggle.py"), "migrate"],
+                           cwd=str(self.main), capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("left untouched", r.stdout)
+
+
 class PreCommitHookTests(GuardFixture):
     def setUp(self):
         super().setUp()
@@ -499,6 +513,14 @@ class AntigravityShellTests(GuardFixture):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.sh(cmd)[0], "ask")
         self.assertEqual(self.sh("echo x > tools/x.py", cwd=self.wt)[0], "ask")
+
+    def test_existing_directory_destination_is_not_a_write(self):
+        # `cp a.pdf dir/` writes dir/a.pdf (decided on its own), not the directory, which may
+        # hold tracked files; Claude Code Bash now goes through the same parser.
+        self.write(self.main / "scratch/.keep", "")
+        self.assertEqual(self.sh(f"cp {self.tmp}/a.md scratch/")[0], "ask")
+        self.assertEqual(self.sh("mv build/a.md .", cwd=self.main / "scratch")[0], "ask")
+        self.assertEqual(self.sh(f"cp {self.tmp}/a.py tools/")[0], "deny")
 
     def test_git_dir_write_via_shell_denied(self):
         self.assertEqual(self.sh("echo evil > .git/hooks/post-checkout")[0], "deny")

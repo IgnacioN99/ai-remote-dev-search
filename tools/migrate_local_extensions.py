@@ -118,7 +118,7 @@ def rewrite_moved_dir(root: Path, move: dict) -> None:
             if move["kind"] == "portal" and rel_in == "SKILL.md":
                 new = _rename_frontmatter_name(new, move["name"])
             if move["kind"] == "template" and rel_in == "TEMPLATE.md":
-                new = re.sub(rf"^(#\s*Template:\s*){re.escape(move['name'])}\s*$",
+                new = re.sub(rf"^(#[ \t]*Template:[ \t]*){re.escape(move['name'])}[ \t]*(?=\r?$)",
                              lambda mm: f"{mm.group(1)}local-{move['name']}", new, count=1, flags=re.M)
             if new != text:
                 path.write_bytes(new.encode("utf-8"))

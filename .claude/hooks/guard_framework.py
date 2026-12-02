@@ -506,9 +506,9 @@ def decide(path: str | None, base: str, tool: object) -> tuple[str, str]:
             f"{rel} is the operator/config mode switch; change it only with "
             "`python3 tools/set_mode.py config|operator` as the config commands instruct."
         )
-    tracked = fp.is_tracked(info, rel)
-    if not tracked and fp.is_ignored(info, rel):
+    if fp.is_gitignored_output(info, rel):
         return "allow", "gitignored path (user data / outputs)"
+    tracked = fp.is_tracked(info, rel)
     mode = fp.read_mode(info.toplevel)
     change = None
     try:
@@ -545,6 +545,10 @@ def decide_shell(command: str, cwd: str, tool: object, only_this_repo: bool) -> 
         return "allow", "", []
     for t in targets:
         if only_this_repo and not in_this_repo(t, cwd):
+            continue
+        if os.path.isdir(t):
+            # `cp a.pdf dir/` also yields dir/a.pdf, which is decided on its own; the
+            # existing directory itself is not written (and holds tracked files).
             continue
         decision, reason = decide(t, cwd, tool)
         if decision == "deny":

@@ -187,7 +187,9 @@ def cmd_migrate() -> int:
             continue
         delta = [d[2:] for d in difflib.ndiff(old_text.splitlines(), new_text.splitlines())
                  if d[:2] in ("- ", "+ ")]
-        if not delta or not all(ENABLED_LINE.match(line) for line in delta):
+        if not delta:
+            continue  # line endings only (core.autocrlf): nothing to move
+        if not all(ENABLED_LINE.match(line) for line in delta):
             left.append(rel)
             continue
         name = TRACKED_SKILL.match(rel).group(1)
