@@ -78,6 +78,11 @@ ALLOWED_PERMISSIONS = {
     "Bash(python3 tools/apply_state.py:*)",
     "Bash(node tools/improvements.mjs:*)",
     "Bash(pdftotext:*)",
+    # Portal on/off (tools/portal_toggle.py): writes only the gitignored override
+    # .agents/state/portals.json (fixed path, no --repo); `migrate` restores tracked
+    # portal SKILL.md files to HEAD. Stdlib, no network.
+    "Bash(python tools/portal_toggle.py:*)",
+    "Bash(python3 tools/portal_toggle.py:*)",
 }
 
 # Deny rules that must stay in .claude/settings.json. `.claude/settings.local.json` holds the
@@ -138,6 +143,13 @@ REQUIRED_IGNORE_RULES = [
     # from commands, not a skill, so a plain rooted rule is correct here -
     # unlike the **/-prefixed job_scraper/upskill rules above.
     "company_research/*.json",
+    # Everything under documents/ is personal source material (/setup reads documents/**/*);
+    # only README.md and the .gitkeep skeleton are re-included below.
+    "documents/**",
+    # User-created portals and templates: machine-local, never committed (/add-portal,
+    # /add-template write only here).
+    ".agents/skills/local-*/",
+    "templates/*/local-*/",
 ]
 
 # Negation (re-include) rules the template legitimately ships. .gitignore is
@@ -152,11 +164,15 @@ ALLOWED_IGNORE_NEGATIONS = {
     "!cv/main_example.tex",
     "!cover_letters/cover_example.tex",
     "!documents/**/.gitkeep",
+    # Re-include directories (so git descends to the .gitkeep skeleton) and the README;
+    # every file under documents/ stays ignored by `documents/**`.
+    "!documents/**/",
+    "!documents/README.md",
 }
 
 # Hook commands the template legitimately ships, as "<Event>:<command>" strings.
 # Reviewed hooks: the operator-mode framework guard (stdlib Python shipped in this repo,
-# only reads the edit target's git status, can only DENY an edit, never runs network or
+# only reads the edit target's git status, can only deny a write (file tools and Bash), never runs network or
 # shell commands of its own - see .claude/hooks/guard_framework.py) and the /apply
 # quality gate (see its entry's comment below).
 #
@@ -174,11 +190,19 @@ ALLOWED_HOOKS: set[str] = {
     # runs this repo's tools/gate_application.py and can only keep the agent working
     # (block the stop, capped at 3 per run). No network, no other commands.
     'Stop:python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/apply_gate_stop.py',
+    # Drift backstop after every turn (tools/check_framework_immutable.py --claude-stop):
+    # read-only git status and file reads, never blocks the stop, never files an issue,
+    # prints only a systemMessage.
+    'Stop:python3 "$CLAUDE_PROJECT_DIR"/tools/check_framework_immutable.py --claude-stop',
     # The browser submit guard (tools/submit_guard.py, /apply Step 7): stdlib Python that
     # reads only its stdin payload and .agents/state/fill.json, never writes, makes no
     # network call, and can only ask or deny a browser MCP tool call (never allow one).
     'PreToolUse:python3 "$CLAUDE_PROJECT_DIR"/tools/submit_guard.py',
 }
+
+# Tools the operator-mode guard (guard_framework.py) must see in .claude/settings.json.
+# Without Bash, `echo x > <tracked file>` or `sed -i` in the main checkout bypasses it.
+REQUIRED_GUARD_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
 
 # Antigravity hooks (.agents/hooks.json), as "<Event>:<command>" strings. Same threat model
 # as ALLOWED_HOOKS: Antigravity runs them on every matching event in a workspace that has
@@ -265,6 +289,33 @@ def check_antigravity_hooks() -> None:
                     )
 
 
+def check_guard_matcher(groups: object) -> None:
+    """Every PreToolUse group running guard_framework.py must match all REQUIRED_GUARD_TOOLS.
+
+    Never raises: malformed shapes are reported by the hook allowlist check above.
+    """
+    if not isinstance(groups, list):
+        return
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+            continue
+        runs_guard = any(
+            isinstance(h, dict) and isinstance(h.get("command"), str) and "guard_framework.py" in h["command"]
+            for h in group["hooks"]
+        )
+        if not runs_guard:
+            continue
+        matcher = group.get("matcher")
+        covered = set(matcher.split("|")) if isinstance(matcher, str) else set()
+        missing = sorted(REQUIRED_GUARD_TOOLS - covered)
+        if missing:
+            errors.append(
+                f".claude/settings.json: the guard_framework.py PreToolUse matcher {matcher!r} misses "
+                f"{', '.join(missing)}. The guard must keep covering file tools and shell writes "
+                f"(Bash); restore the matcher to include {'|'.join(sorted(REQUIRED_GUARD_TOOLS))}."
+            )
+
+
 def check_permissions() -> None:
     path = ROOT / ".claude" / "settings.json"
     try:
@@ -294,6 +345,7 @@ def check_permissions() -> None:
                             "intentional, add it to ALLOWED_HOOKS in tools/security_guards.py "
                             "in the same PR so the addition is explicit and reviewable."
                         )
+            check_guard_matcher(hooks.get("PreToolUse"))
 
     permissions = data.get("permissions", {})
     if not isinstance(permissions, dict):

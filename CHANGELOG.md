@@ -83,6 +83,32 @@ per-file diff commands.
   `08-application-forms.md` (1.2.0) and `07-interview-prep.md` (1.0.2). If you keep
   `.personal` copies of 04, 05 or 07, merge the new rules into them
   (`python3 tools/personal_overlay.py status` lists them as stale).
+- **Operator flows write only gitignored paths in the main checkout.** Portal on/off moves
+  out of the tracked portal `SKILL.md` frontmatter into the gitignored
+  `.agents/state/portals.json`, written only by the new `tools/portal_toggle.py`
+  (`list [--json]|get|set|clear|migrate`; `enabled:` in `SKILL.md` stays the shipped default);
+  `/setup`, `/scrape`, `/reset` and `/add-portal --list` use it, and the hook's `always` grant
+  for the `enabled:` line is gone. `/add-portal` and `/add-template` now write the gitignored
+  `.agents/skills/local-<board>-search/` and `templates/<type>/local-<name>/` (new `.gitignore`
+  rules, pinned in `tools/security_guards.py`); `tools/migrate_local_extensions.py` (dry run,
+  `--apply`) moves older untracked portal/template dirs there and rewrites `seen_jobs.json`,
+  `portals.json` and `.personal` template paths. Config mode is now only for `/add-portal` and
+  `/add-template` and grants only their `local-*` dirs; `/setup`, `/reset` and `/expand` no
+  longer switch modes. Everything under `documents/` except `README.md` and the `.gitkeep`
+  skeleton is ignored, and `/reset documents` clears it all.
+- **The framework guard also covers the Claude Code Bash tool.** `.claude/settings.json` routes
+  `Edit|Write|MultiEdit|NotebookEdit|Bash` through `.claude/hooks/guard_framework.py`, which
+  reuses the quote-aware shell write-target parser; in the main checkout it denies every
+  tracked file and every untracked non-ignored path (not only framework dirs).
+  `tools/security_guards.py` fails if the matcher drops a write tool. `tools/check_framework_immutable.py`
+  also lists untracked non-ignored paths outside the framework dirs (never passed to
+  `report_issue.py`), runs as the final step of every command, and as a Claude Code Stop hook
+  (`--claude-stop`: a `systemMessage` only, never blocks, never files an issue).
+  `.githooks/pre-commit` blocks every main-checkout commit unless `ALLOW_FRAMEWORK_COMMIT=1`.
+  Pinned by `tests/test_portal_toggle.py`, `test_portal_toggle_wiring.py`,
+  `test_local_extension_namespace.py`, `test_migrate_local_extensions.py`,
+  `test_precommit_main_checkout.py`, `test_config_mode_scope.py`, `test_bash_write_guard.py`,
+  `test_drift_check_every_flow.py`, `test_documents_ignored.py` and `test_drift_stop_hook.py`.
 - **Personal data moves to a gitignored `.personal` overlay.** Profile/data files
   (`CLAUDE.md`, `job-application-assistant/01-*.md` ... `09-*.md`,
   `job-scraper/search-queries.md`) stay placeholder templates; `/setup` and the other
