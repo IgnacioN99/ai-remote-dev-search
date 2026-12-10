@@ -210,6 +210,9 @@ REQUIRED_GUARD_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
 ALLOWED_ANTIGRAVITY_HOOKS: set[str] = {
     # Operator-mode framework guard (file tools and run_command): can only deny or ask.
     "PreToolUse:python3 ../.claude/hooks/guard_framework.py --antigravity",
+    # Submit guard for browser MCP tools (matcher call_mcp_tool|mcp_.*): reads stdin and the
+    # fill marker only, answers allow / deny / force_ask, never writes or talks to the network.
+    "PreToolUse:python3 ../tools/submit_guard.py --antigravity",
     # /apply quality gate, see ALLOWED_HOOKS above.
     "Stop:python3 ../.claude/hooks/apply_gate_stop.py --antigravity",
     # End-of-session drift + PII report: read-only `git status` and file reads, prints {} and
