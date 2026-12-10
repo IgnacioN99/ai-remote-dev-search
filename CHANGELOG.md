@@ -142,6 +142,19 @@ per-file diff commands.
 
 ### Fixed
 
+- **Submit guard now protects Google Antigravity sessions (#33).** `tools/submit_guard.py
+  --antigravity` reads Antigravity's PreToolUse payload (`toolCall.name`/`args`,
+  `conversationId`). It handles both forms of MCP call: lazy-loaded `call_mcp_tool` with
+  `ServerName`/`ToolName`/`Arguments`, and eager `mcp_<server>_<tool>`, which is matched by the
+  longest guarded tool name it ends with because the spelling of hyphenated server names is not
+  documented. Claude-style `mcp__server__tool` names are accepted too. JSON-encoded argument
+  values (`'"e12"'`, `"true"`, an encoded `Arguments` object) are unwrapped. The guard then
+  applies the same `decide()` rules as Claude Code. It answers `{"decision": "allow"}` (no
+  opinion, so other MCP calls get no extra prompts), `"deny"`, or `"force_ask"`, and always
+  exits 0. Registered as the `apply-submit-guard` hook in `.agents/hooks.json` (matcher
+  `call_mcp_tool|mcp_.*`) and allowlisted in `tools/security_guards.py`
+  `ALLOWED_ANTIGRAVITY_HOOKS`. Documented in SETUP.md section 9. Pinned by
+  `tests/test_submit_guard_antigravity.py`.
 - **Antigravity framework guard gaps (#11).** The guard now also checks `run_command` for
   obvious shell writes into framework paths (redirects, `tee`, `sed -i`, `cp`/`mv`/`ln`, ...),
   logs each call when `.agents/state/guard_framework.debug` or `GUARD_FRAMEWORK_LOG` is set,

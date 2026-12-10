@@ -2,20 +2,46 @@
 """PreToolUse hook: keep the agent from pressing a final Submit in a browser MCP tool.
 
 Registered in .claude/settings.json for the playwright, agent-browser and camofox-browser
-MCP servers. /apply Step 7 fills an employer ATS form and the user clicks Submit; this
-hook turns that "never submit" rule into a mechanical check the agent cannot argue past.
+MCP servers, and in .agents/hooks.json (`--antigravity`) for Google Antigravity. /apply
+Step 7 fills an employer ATS form and the user clicks Submit; this hook turns that "never
+submit" rule into a mechanical check the agent cannot argue past.
 
-Input: the PreToolUse JSON payload on stdin (tool_name, tool_input, session_id).
-Output: `{}` (no opinion) or
-  {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                          "permissionDecision": "ask" | "deny",
-                          "permissionDecisionReason": "submit_guard: <why>"}}
+Claude Code:
+  Input: the PreToolUse JSON payload on stdin (tool_name, tool_input, session_id).
+  Output: `{}` (no opinion) or
+    {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                            "permissionDecision": "ask" | "deny",
+                            "permissionDecisionReason": "submit_guard: <why>"}}
+
+Google Antigravity (`--antigravity`, .agents/hooks.json matcher `call_mcp_tool|mcp_.*`):
+  Input: {"toolCall": {"id", "name", "args"}, "conversationId", "workspacePaths", ...}.
+  Antigravity names MCP calls two ways (https://antigravity.google/docs/hooks):
+    - default lazy-loaded MCP tools: name `call_mcp_tool`, args
+      {"ServerName", "ToolName", "Arguments"} (Arguments: the MCP tool's own input);
+    - MCP servers configured with "eager": true: name `mcp_<server>_<tool>`, args = the
+      tool's input. How a hyphenated server name (agent-browser) is spelled there is not
+      documented, so the server part is never parsed: the name is matched by the longest
+      guarded tool name it ends with (`mcp_<anything>_browser_click` -> browser_click).
+  A Claude-style `mcp__<server>__<tool>` name is accepted as well. Argument values may
+  arrive JSON-encoded ('"e12"', '{"key": "Enter"}', 'true'); whether they do is not
+  documented, so decide() (shared unchanged with Claude Code) judges both the unwrapped and
+  the as-sent values and the stricter answer wins. Session id: `conversationId`.
+  Output: {"decision": "allow"} (no opinion), {"decision": "deny", "reason": ...}, or
+  {"decision": "force_ask", "reason": ...} for decide()'s "ask". The neutral answer is
+  "allow" (documented as "delegating to the next hook or default policy"), not the "ask"
+  guard_framework.py uses: this matcher sees every MCP call, and "ask" would prompt on all
+  of them. "force_ask" is the closest match to Claude Code's "ask" (it ignores cached
+  Always-Allow grants).
+
 Always exits 0. Never writes a file, never talks to the network or the browser.
 
 Fill state: `python3 tools/apply_state.py fill-start <slug>` writes
 <root>/.agents/state/fill.json; while it exists and is under 12 hours old the hook is
 strict (see decide()). An unreadable marker counts as active (fail closed). A marker whose
-session_id differs from the payload's session_id is inactive for that call. Repo root is
+session_id differs from the payload's session id is inactive for that call. Antigravity
+exports no session id to commands, so a marker written there carries none and is active
+for every conversation in the workspace (the fallback); a marker written by a Claude Code
+session is inactive for Antigravity conversations, as for any other session. Repo root is
 $SUBMIT_GUARD_ROOT when set (tests), else this script's parent's parent.
 
 Always on, fill or not: a click whose label or selector names a submit, and a script that
@@ -163,23 +189,145 @@ def output(decision: Optional[tuple]) -> str:
     }})
 
 
-def main() -> int:
+# --- Google Antigravity ------------------------------------------------------------------
+
+MCP_DISPATCH = "call_mcp_tool"
+# Every short tool name decide() acts on, longest first so that `..._agent_browser_click`
+# resolves to agent_browser_click, never to playwright's browser_click.
+GUARDED_TOOLS = sorted(CLICK_TOOLS | set(SCRIPT_TOOLS) | TYPE_TOOLS | KEY_TOOLS
+                       | {"agent_browser_flow_run"}, key=len, reverse=True)
+BOOL_KEYS = ("submit", "pressEnter")  # flags decide() tests with `is True`
+
+
+def _decode(value, depth: int = 3):
+    """Antigravity may JSON-encode argument values ('"e12"', 'true', '{...}'). Unwrap them."""
+    for _ in range(depth):
+        if not isinstance(value, str):
+            return value
+        s = value.strip()
+        if not s or (s[0] not in "\"[{" and s not in ("true", "false")):
+            return value
+        try:
+            value = json.loads(s)
+        except ValueError:
+            return value
+    return value
+
+
+def _decoded_args(value, leaves: bool = True) -> dict:
+    """The argument object, unwrapped when it arrives as a JSON string. With `leaves`, each
+    value is unwrapped too; without, values stay as sent (see main(): both are decided)."""
+    value = _decode(value)
+    if not isinstance(value, dict):
+        return {}
+    out = {k: _decode(v) if leaves else v for k, v in value.items()}
+    for key in BOOL_KEYS:
+        if isinstance(out.get(key), str) and out[key].strip().lower() == "true":
+            out[key] = True
+    return out
+
+
+def _arg(args: dict, *names: str):
+    lowered = {k.lower(): v for k, v in args.items() if isinstance(k, str)}
+    for name in names:
+        if name.lower() in lowered:
+            return lowered[name.lower()]
+    return None
+
+
+def _short_tool(name: str) -> Optional[str]:
+    """The guarded tool a (possibly server-prefixed) MCP tool name ends with, or None."""
+    for tool in GUARDED_TOOLS:
+        if name == tool or name.endswith("_" + tool):
+            return tool
+    return None
+
+
+def parse_antigravity(payload: dict, leaves: bool = True) -> tuple:
+    """(Claude-style tool name, tool input, session id) for decide() and fill_active().
+
+    `leaves=False` keeps argument values as sent (only the argument objects themselves are
+    unwrapped). Raises ValueError when the call cannot be read (the caller denies, as in
+    Claude mode)."""
+    call = payload.get("toolCall")
+    if not isinstance(call, dict):
+        raise ValueError("payload has no toolCall")
+    name = call.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError("toolCall has no name")
+    args = _decoded_args(call.get("args"), leaves)
+    session_id = payload.get("conversationId")
+    session_id = session_id if isinstance(session_id, str) and session_id else None
+
+    if name == MCP_DISPATCH:
+        tool = _decode(_arg(args, "ToolName", "tool_name", "tool"))
+        if not isinstance(tool, str) or not tool:
+            raise ValueError(f"{MCP_DISPATCH} without ToolName (arg keys: {sorted(map(str, args))})")
+        server = _decode(_arg(args, "ServerName", "server_name", "server"))
+        server = server if isinstance(server, str) and server else "unknown"
+        tool = tool.split("__")[-1]
+        short = tool if tool in GUARDED_TOOLS else (_short_tool(tool) or tool)
+        inner = _decoded_args(_arg(args, "Arguments", "arguments", "args", "input"), leaves)
+        return f"mcp__{server}__{short}", inner, session_id
+    if name.startswith("mcp__"):
+        return name, args, session_id
+    if name.startswith("mcp_"):
+        short = _short_tool(name[len("mcp_"):])
+        if short is None:
+            return name, args, session_id  # not a guarded browser tool: decide() has no opinion
+        server = name[len("mcp_"):-len(short)].rstrip("_") or "unknown"
+        return f"mcp__{server}__{short}", args, session_id
+    return name, args, session_id  # not an MCP tool: decide() has no opinion
+
+
+def output_antigravity(decision: Optional[tuple]) -> str:
+    if decision is None:
+        return json.dumps({"decision": "allow"})
+    kind, why = decision
+    return json.dumps({"decision": "deny" if kind == "deny" else "force_ask",
+                       "reason": f"submit_guard: {why}"})
+
+
+_RANK = {None: 0, "ask": 1, "deny": 2}
+
+
+def _stricter(a: Optional[tuple], b: Optional[tuple]) -> Optional[tuple]:
+    """deny over ask over no opinion."""
+    return a if _RANK[a[0] if a else None] >= _RANK[b[0] if b else None] else b
+
+
+def decide_antigravity(payload: dict) -> Optional[tuple]:
+    """Whether Antigravity JSON-encodes leaf values is not documented, and decoding can hide
+    what was sent (typed text 'true\\n' decodes to True and loses the Enter). Decide both
+    readings, decoded and as sent, and keep the stricter answer."""
+    tool_name, decoded, session_id = parse_antigravity(payload)
+    raw_name, raw, _ = parse_antigravity(payload, leaves=False)
+    filling = fill_active(repo_root(), session_id)
+    return _stricter(decide(tool_name, decoded, filling), decide(raw_name, raw, filling))
+
+
+def main(argv: Optional[list] = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    antigravity = "--antigravity" in argv
     try:
         payload = json.loads(sys.stdin.read())
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
-        tool_name = payload.get("tool_name")
-        if not isinstance(tool_name, str) or not tool_name:
-            raise ValueError("payload has no tool_name")
-        tool_input = payload.get("tool_input")
-        if not isinstance(tool_input, dict):
-            tool_input = {}
-        session_id = payload.get("session_id")
-        session_id = session_id if isinstance(session_id, str) and session_id else None
-        decision = decide(tool_name, tool_input, fill_active(repo_root(), session_id))
+        if antigravity:
+            decision = decide_antigravity(payload)
+        else:
+            tool_name = payload.get("tool_name")
+            if not isinstance(tool_name, str) or not tool_name:
+                raise ValueError("payload has no tool_name")
+            tool_input = payload.get("tool_input")
+            if not isinstance(tool_input, dict):
+                tool_input = {}
+            session_id = payload.get("session_id")
+            session_id = session_id if isinstance(session_id, str) and session_id else None
+            decision = decide(tool_name, tool_input, fill_active(repo_root(), session_id))
     except Exception as exc:  # unreadable call: cannot be shown safe, and 'ask' is not a guarantee
-        decision = ("deny", f"could not read the tool call ({type(exc).__name__}); refusing it.")
-    print(output(decision))
+        decision = ("deny", f"could not read the tool call ({type(exc).__name__}: {exc}); refusing it.")
+    print(output_antigravity(decision) if antigravity else output(decision))
     return 0
 
 
