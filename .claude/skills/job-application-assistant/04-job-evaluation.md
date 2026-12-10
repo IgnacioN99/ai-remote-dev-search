@@ -1,5 +1,5 @@
 ---
-framework_version: 1.4.0
+framework_version: 1.5.0
 ---
 
 # Job Evaluation Framework
@@ -61,6 +61,8 @@ How well do the required/preferred skills align with the candidate's capabilitie
 | 0-39 | Fundamental mismatch |
 
 **Programming languages and frameworks:** Score the engineering capabilities the role needs (for example API design, data modelling and queries, testing, debugging, system design, code review, and spec- and eval-driven delivery with Claude Code), not only the language names. Classify each programming language or framework the posting names as core (in the title, or the must-have daily language), listed (one of several in a stack list, or a nice-to-have) or rare. A core language not in the profile costs at most one band and is recorded as an honest gap; a listed one costs little or nothing. A pure language or framework difference is never scored as Fundamental mismatch.
+
+**Explicit years requirements (knockout risk):** When the posting states an explicit "N+ years" requirement for a programming language or framework, compare it with the years the candidate's dated roles show for it: a role counts only when its title or bullets name the tech, overlapping roles count once, and a year-only date counts from January (`tools/prime_job.py` computes this into `brief.md`; `/rank` records it as `knockout_risk`). A skill the profile lists that no dated role names is not derivable from dated roles: ask the user, never 0 years. A shortfall is informational, never a veto, and never changes the score or band: such requirements often become yes/no screening questions that auto-reject an honest answer, so suggest a referral or direct contact instead of a cold ATS submission.
 
 **Strong match areas:** [YOUR_PRIMARY_SKILLS]
 **Moderate match areas:** [YOUR_SECONDARY_SKILLS]

@@ -21,7 +21,9 @@ filter, tracker exclusion, focus filter, `--limit`/`--all`); the write-back
 follows Step 4's existing rules exactly (the `location` -> `location_verdict`
 legacy migration, the deadline null-is-not-a-correction rule, verbatim
 strengths/gaps persistence, the optional `stack_gap` string stored when the
-scoring agent returned one and dropped on a re-score without it, idempotent
+scoring agent returned one and dropped on a re-score without it, the optional
+`knockout_risk` string under the same rule (informational, never scored or
+vetoed on), idempotent
 skip of already-ranked entries); the
 sweep follows rule 6 exactly (defensive date parsing, an absent deadline left
 alone, `--all` making a retired entry revivable).
@@ -318,6 +320,12 @@ def cmd_apply(args) -> int:
             entry["stack_gap"] = stack_gap.strip()
         else:
             entry.pop("stack_gap", None)
+        # Informational only: never read by overall_score/band or the veto below.
+        knockout_risk = result.get("knockout_risk")
+        if isinstance(knockout_risk, str) and knockout_risk.strip():
+            entry["knockout_risk"] = knockout_risk.strip()
+        else:
+            entry.pop("knockout_risk", None)
 
         parsed = parse_iso(entry.get("deadline"))
         rows.append(
@@ -338,6 +346,7 @@ def cmd_apply(args) -> int:
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),
                 "stack_gap": entry.get("stack_gap"),
+                "knockout_risk": entry.get("knockout_risk"),
             }
         )
 

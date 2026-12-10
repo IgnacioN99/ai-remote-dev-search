@@ -64,6 +64,20 @@ per-file diff commands.
   clicks Submit. The outcome is recorded through `/outcome`. An optional LinkedIn MCP server
   (account status only) is documented in SETUP.md; machine-local Antigravity plugin
   registration (`.agents/plugins/`, `.agents/plugins.json`) is gitignored.
+- **Knockout risk for explicit years requirements, and posting-driven tailoring angles.**
+  `tools/prime_job.py` adds a **Knockout risk** row to Section 4 of `brief.md`: every explicit
+  "N+ years <language/framework>" requirement the dated profile roles fall short of, with the
+  arithmetic (a role counts only when it names the tech, overlapping roles count once, a
+  year-only date counts from January, a listed skill no dated role names is "not derivable").
+  `/rank` accepts an optional `knockout_risk` string from its scoring agents, persists it in
+  `job_scraper/seen_jobs.json` like `stack_gap` and shows it with a ⚠ marker; `/apply` Step 1
+  reports the brief's row; `/linkedin-apply` Step 6 states the same years convention. It is
+  informational, never a veto, and never changes a score. Section 5 of `brief.md` now gives one
+  bridge prompt per detected stack gap (via the closest profile skill) plus an agentic-delivery
+  angle naming Claude Code and spec/eval-driven delivery, replacing four fixed backend angles.
+  `04-job-evaluation.md` (1.5.0) gains the knockout-risk paragraph; if you keep a
+  `04-job-evaluation.md.personal`, merge that paragraph into it. Pinned by
+  `tests/test_stack_gap_brief_angles.py` and `tests/test_stack_gap_knockout_*.py`.
 
 ### Changed
 
