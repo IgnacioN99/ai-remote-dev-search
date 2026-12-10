@@ -56,6 +56,8 @@ Read the evaluation framework:
 
 Apply 04's programming-language rule: a core language not in the profile costs at most one band and is an honest gap, never a Fundamental mismatch; the Language Gate covers human (spoken/written) languages only.
 
+Read the **Knockout risk** row in Section 4 of `brief.md`: `tools/prime_job.py` lists each explicit "N+ years <language/framework>" requirement the candidate's dated roles fall short of, with the arithmetic. It is informational, never a veto, and never changes the score; report it so the user can seek a referral or direct contact instead of a cold ATS submission, where a yes/no screening question can auto-reject an honest answer. Never round the years up (`/linkedin-apply` Step 6).
+
 Using the framework from `.claude/skills/job-application-assistant/04-job-evaluation.md`, evaluate the job posting against the candidate's profile. If the salary lookup tool is configured, run:
 
 ```bash
@@ -88,6 +90,7 @@ Present the evaluation to the user with:
 5. **Salary benchmark** - salary index for the company (if available)
 6. **Overall fit score** (0-100) and verdict band from `.claude/skills/job-application-assistant/04-job-evaluation.md` Thresholds: Strong Fit (75+) / Good Fit (60-74) / Moderate Fit (45-59) / Weak Fit (30-44) / Poor Fit (<30)
 7. **Apply route** - how the application will be sent: employer ATS (name it, by the **Known official ATS apex** classification above: Greenhouse, Lever, Workday, Ashby, SmartRecruiters, Workable), LinkedIn (Easy Apply or company site: unknown until the live button is seen), email, or unknown. An employer ATS route makes the optional Step 7 form fill available.
+8. **Knockout risk** - the brief's Knockout risk row quoted with its arithmetic and a ⚠ marker when it lists a requirement; "None detected" otherwise. Never a veto.
 
 ### Company Research and Roast
 

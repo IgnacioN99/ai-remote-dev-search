@@ -133,7 +133,7 @@ Ask the user to start Easy Apply and tell you (or paste) the fields on the curre
 For each field, produce one row: `Field | Answer | Source`.
 
 - **Source** names where the value came from (`01-candidate-profile.md: Languages`, `candidate_profile.json: phone`, `user, this conversation`) and quotes the supporting phrase for anything beyond contact details.
-- **Contact fields, years of experience, languages, location, work authorization, sponsorship, notice period, salary:** use the stated profile value exactly. Years of experience per skill are derived only from dated roles in the profile; show the arithmetic.
+- **Contact fields, years of experience, languages, location, work authorization, sponsorship, notice period, salary:** use the stated profile value exactly. Years of experience per skill are derived only from dated roles in the profile; show the arithmetic. A role counts toward a skill only when its title or bullets name it, overlapping roles count once, and a year-only date counts from January (the same convention `tools/prime_job.py` uses for the brief's Knockout risk row). A skill the profile lists that no dated role names is not derivable from dated roles: mark it ASK USER, never 0 years.
 - **Anything the sources do not state** (a work-authorization question for a country the profile does not cover, a salary figure, a yes/no on a skill the profile is silent about): leave the answer blank, mark it `ASK USER`, and ask the user. Never infer a yes from adjacency.
 - **Free-text questions:** draft per `08-application-forms.md`, grounded against the same three-source union `/apply` uses, with the word or character count stated.
 - **Uploads:** the ATS-named CV and cover letter PDFs from Step 3, never the internal `main_*` / `cover_*` files.

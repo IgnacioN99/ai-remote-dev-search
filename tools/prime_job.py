@@ -11,6 +11,14 @@ a frozen, deterministic, token-budgeted brief.md.
 Avoids token bloat (30k+ tokens across subagents) and prevents hallucinations
 by establishing an immutable verified profile anchor for CV tailoring and cover letters.
 
+Section 4 ends with an informational Knockout risk row: every explicit "N+ years
+<language/framework>" requirement the dated profile roles fall short of, with the
+arithmetic. Years come only from dated roles whose title or bullets name the tech;
+overlapping roles count once and a year-only date counts from January. Limitations:
+word numbers ("three years of Go"), the tech before the years ("Python (5+ years)"),
+non-English postings, lowercase "node.js" and every tech after the first in a list
+("JavaScript/TypeScript") are not extracted. The row never feeds a score.
+
 Usage:
   python3 tools/prime_job.py codepath_staff-software-engineer
   python3 tools/prime_job.py documents/applications/bridgenext_senior-full-stack-engineer-rails-react-claude-code
@@ -18,6 +26,7 @@ Usage:
 """
 
 import argparse
+import datetime
 import json
 import re
 import sys
@@ -113,6 +122,26 @@ TECH_ALIASES = {"golang": "go", "postgres": "postgresql", "nodejs": "node", "nod
 
 def canonical(tech: str) -> str:
     return TECH_ALIASES.get(tech, tech)
+
+
+# Generic terms that are never a stack gap or a years requirement (same set as
+# gate_application.GENERIC_TECH).
+GENERIC_TECH = {"ai", "llm", "rest", "ci/cd", "claude code"}
+# Everyday English words: only the capitalised form ("Go", "Rust") names the tech
+# (same set as gate_application.EVERYDAY_TECH).
+EVERYDAY_TECH = {"go", "rust", "express", "spring", "node", "turbo", "phoenix", "stimulus"}
+
+# Families of canonical techs; a gap is bridged via a profile skill in the same family.
+TECH_FAMILIES = (
+    ("ruby", "python", "javascript", "typescript", "node", "java", "go", "c++", "c#", "rust", "php", "elixir"),
+    ("rails", "ruby on rails", "django", "fastapi", "express", "nestjs", "spring", ".net", "laravel", "phoenix", "sidekiq"),
+    ("react", "vue", "angular", "tailwind", "stimulus", "turbo"),
+    ("postgresql", "mysql", "redis", "mongodb", "elasticsearch", "clickhouse"),
+    ("docker", "kubernetes", "aws", "gcp", "azure"),
+    ("rspec", "jest"),
+    ("graphql", "rest"),
+)
+CLOSEST_FALLBACK = "the closest grounded experience in the profile"
 
 
 def _tech_forms(tech: str) -> List[str]:
@@ -305,6 +334,198 @@ def analyze_skill_match(posting_text: str) -> Dict[str, List[str]]:
     }
 
 
+def _profile_skills() -> List[str]:
+    return list(CANDIDATE_FACTS.get("skills_primary") or []) + list(CANDIDATE_FACTS.get("skills_secondary") or [])
+
+
+def closest_profile_skill(tech: str) -> str:
+    """First profile skill (primary, then secondary) in the same TECH_FAMILIES family as tech."""
+    canon = canonical(tech)
+    family = next((fam for fam in TECH_FAMILIES if canon in fam), ())
+    for skill in _profile_skills():
+        if any(member != canon and _skill_matches_tech(skill, member) for member in family):
+            return skill.strip()
+    return CLOSEST_FALLBACK
+
+
+def tailoring_angles(gaps: List[str]) -> List[str]:
+    """Section 5 lines: one bridge prompt per stack gap, then the agentic-delivery angle."""
+    angles: List[str] = []
+    emitted: Set[str] = set()
+    for gap in gaps:
+        canon = canonical(gap)
+        if canon in GENERIC_TECH or canon in emitted:
+            continue
+        emitted.add(canon)
+        angles.append(
+            f"**Gap: {canon}** - state it plainly; bridge via {closest_profile_skill(canon)} "
+            "(`03-writing-style.md`, Stack-gap framing)."
+        )
+    if not angles:
+        angles.append("**No stack gaps detected:** lead with the Section 4 direct matches, each backed by a Section 3 fact.")
+    angles.append(
+        "**Agentic delivery with Claude Code:** name Claude Code explicitly and show spec- and eval-driven "
+        "delivery (written specs, tests or evals that check the output, review of Claude Code changes "
+        "before merge), citing one grounded example from Section 3."
+    )
+    return [f"{n}. {text}" for n, text in enumerate(angles, 1)]
+
+
+# --- Knockout risk: explicit "N+ years <tech>" requirements vs dated roles ---
+
+_YEARS_QUALIFIERS = "professional|commercial|production|hands-on|industry|working|solid|proven"
+_YEARS_PREPOSITIONS = "with|in|using|writing|building|developing"
+
+
+def _years_tech_alternation() -> str:
+    tokens = sorted((t for t in KNOWN_TECH_STACKS if t not in GENERIC_TECH), key=lambda t: (-len(t), t))
+    return "|".join(
+        "(?-i:" + re.escape(t.capitalize()) + ")" if t in EVERYDAY_TECH else re.escape(t) for t in tokens
+    )
+
+
+YEARS_REQUIREMENT = re.compile(
+    r"(?<![\w.])(\d{1,2})(?:\s*(?:\+|plus))?"
+    r"(?:\s*(?:-|–|to)\s*\d{1,2}\s*\+?)?"
+    r"\s*(?:years?|yrs?)'?"
+    r"(?:\s+of)?"
+    r"(?:\s+(?:" + _YEARS_QUALIFIERS + r"))*"
+    r"(?:\s+(?:experience|exp)\b)?"
+    r"(?:\s+(?:" + _YEARS_PREPOSITIONS + r"))*"
+    r"\s+(" + _years_tech_alternation() + r")(?![A-Za-z0-9+#-])",
+    re.IGNORECASE,
+)
+
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_NOW_WORDS = {"present", "current", "now", "today"}
+
+
+def extract_years_requirements(text: str) -> List[Dict[str, Any]]:
+    """Explicit 'N+ years <tech>' requirements as [{tech, years}], first-appearance order.
+
+    A range uses its lower bound; a tech required twice keeps the highest years.
+    """
+    found: Dict[str, int] = {}
+    for m in YEARS_REQUIREMENT.finditer(text or ""):
+        tech = canonical(m.group(2).lower())
+        years = int(m.group(1))
+        found[tech] = max(years, found.get(tech, 0))
+    return [{"tech": tech, "years": years} for tech, years in found.items()]
+
+
+def _parse_period_point(point: str, today: datetime.date) -> Optional[int]:
+    point = point.strip()
+    if point.lower() in _NOW_WORDS:
+        return today.year * 12 + today.month
+    m = re.fullmatch(r"([A-Za-z]{3,})\.?\s+(\d{4})", point)
+    if m:
+        word = m.group(1).lower()
+        for idx, name in enumerate(_MONTH_NAMES, 1):
+            if name.startswith(word):
+                return int(m.group(2)) * 12 + idx
+        return None
+    m = re.fullmatch(r"(\d{1,2})/(\d{4})", point)
+    if m and 1 <= int(m.group(1)) <= 12:
+        return int(m.group(2)) * 12 + int(m.group(1))
+    m = re.fullmatch(r"(\d{4})", point)
+    if m:
+        return int(m.group(1)) * 12 + 1
+    return None
+
+
+def parse_period(period: str, today: datetime.date) -> Optional[Tuple[int, int]]:
+    """(start, end) month indexes (year*12 + month) of a role period, or None when unparseable."""
+    parts = re.split(r"\s*[-–—]\s*|\s+to\s+", (period or "").strip(), flags=re.IGNORECASE)
+    if len(parts) != 2:
+        return None
+    start = _parse_period_point(parts[0], today)
+    end = _parse_period_point(parts[1], today)
+    if start is None or end is None or end < start:
+        return None
+    return start, end
+
+
+def _role_names_tech(exp: Dict[str, Any], tech: str) -> bool:
+    text = str(exp.get("role") or "") + " " + " ".join(str(b) for b in exp.get("bullets") or [])
+    for form in _tech_forms(tech):
+        if form in EVERYDAY_TECH:
+            pattern = re.compile(r"(?<![A-Za-z0-9+#.-])" + re.escape(form.capitalize()) + r"(?![A-Za-z0-9+#-])")
+        else:
+            pattern = re.compile(r"(?<![A-Za-z0-9+#.-])" + re.escape(form) + r"(?![A-Za-z0-9+#-])", re.IGNORECASE)
+        if pattern.search(text):
+            return True
+    return False
+
+
+def _merged_months(intervals: List[Tuple[int, int]]) -> int:
+    total = 0
+    cur_start: Optional[int] = None
+    cur_end = 0
+    for start, end in sorted(intervals):
+        if cur_start is None or start > cur_end:
+            if cur_start is not None:
+                total += cur_end - cur_start
+            cur_start, cur_end = start, end
+        else:
+            cur_end = max(cur_end, end)
+    if cur_start is not None:
+        total += cur_end - cur_start
+    return total
+
+
+def _years_display(months: int) -> str:
+    return f"{(months * 10 // 12) / 10:.1f}"
+
+
+def knockout_risk_items(posting_text: str, today: datetime.date) -> List[str]:
+    """One item per explicit years requirement the dated roles fall short of (informational)."""
+    experience = [e for e in (CANDIDATE_FACTS.get("experience") or []) if isinstance(e, dict)]
+    items: List[str] = []
+    for req in extract_years_requirements(posting_text):
+        tech, years = req["tech"], req["years"]
+        dated: List[Tuple[Dict[str, Any], Tuple[int, int]]] = []
+        undated: List[str] = []
+        for exp in experience:
+            if not _role_names_tech(exp, tech):
+                continue
+            interval = parse_period(str(exp.get("period") or ""), today)
+            if interval is None:
+                undated.append(str(exp.get("role") or "").strip())
+            else:
+                dated.append((exp, interval))
+        undated_note = f"; not counted (undated): {', '.join(undated)}" if undated else ""
+        head = f"{tech}: posting asks {years}+ years; "
+        if not dated:
+            if any(_skill_matches_tech(skill, tech) for skill in _profile_skills()):
+                items.append(head + "in profile skills, but no dated role names it: not derivable, ask the user" + undated_note)
+            else:
+                items.append(head + f"dated roles naming it show 0.0 years (no dated role names it{undated_note})")
+            continue
+        total = _merged_months([interval for _, interval in dated])
+        if total >= years * 12:
+            continue
+        arith = ", ".join(
+            f"{str(exp.get('role') or '').strip()} {str(exp.get('period') or '').strip()}: {_years_display(end - start)}"
+            for exp, (start, end) in dated
+        )
+        items.append(head + f"dated roles naming it show {_years_display(total)} years ({arith}{undated_note})")
+    return items
+
+
+def knockout_risk_row(posting_text: str, today: datetime.date) -> str:
+    items = knockout_risk_items(posting_text, today)
+    label = "- **Knockout risk (explicit years requirements; informational, never a veto):** "
+    if not items:
+        return label + "None detected"
+    return label + " | ".join(items) + (
+        " - answer screening questions from dated roles only and ask the user when unsure; consider a "
+        "referral or direct contact instead of a cold ATS submission; never changes the fit score."
+    )
+
+
 def build_deterministic_brief(
     slug: str,
     metadata: Dict[str, Any],
@@ -385,14 +606,12 @@ def build_deterministic_brief(
     doc.append(f"- **Direct Core Matches:** {direct_str}")
     doc.append(f"- **Secondary / Adjacent Skills:** {adj_str}")
     doc.append(f"- **Not in profile (state honestly; bridge with transferable work):** {gap_str}")
+    doc.append(knockout_risk_row(posting_text, datetime.date.today()))
     doc.append("")
 
-    # Section 5: Key Tailoring Angles
+    # Section 5: Key Tailoring Angles (derived from the posting's stack gaps)
     doc.append("## 5. Key Tailoring Angles (STAR Evidence Points)")
-    doc.append("1. **Backend Scalability & Performance:** Highlight database query optimization (indexing, query planning, connection pooling) and low-latency API architecture.")
-    doc.append("2. **Engineering Rigor & Quality:** Emphasize test-driven automation in CI/CD pipelines, high coverage, and preventing regressions in production.")
-    doc.append("3. **Full-stack & API Integration:** Feature decoupled backend service contracts integrated with modern web frontend clients.")
-    doc.append("4. **AI-Native Engineering:** Position use of modern agentic coding tools for accelerated feature delivery, refactoring, and deterministic verification.")
+    doc.extend(tailoring_angles(analysis["gaps"]))
     doc.append("")
 
     # Section 6: Relevant Memory & Insights
