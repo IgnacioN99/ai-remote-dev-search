@@ -197,7 +197,7 @@ ALLOWED_HOOKS: set[str] = {
     # The browser submit guard (tools/submit_guard.py, /apply Step 7, /scrape Step 1d): stdlib
     # Python that reads only its stdin payload, .agents/state/fill.json and
     # .agents/state/linkedin_read.json, updates linkedin_read.json only to consume a granted
-    # page (the read-only LinkedIn mode), makes no network call, and can only ask or deny a
+    # page or count a scroll (the read-only LinkedIn mode), makes no network call, and can only ask or deny a
     # browser MCP tool call (never allow one).
     'PreToolUse:python3 "$CLAUDE_PROJECT_DIR"/tools/submit_guard.py',
 }
@@ -214,7 +214,7 @@ ALLOWED_ANTIGRAVITY_HOOKS: set[str] = {
     "PreToolUse:python3 ../.claude/hooks/guard_framework.py --antigravity",
     # Submit guard for browser MCP tools (matcher call_mcp_tool|mcp_.*): reads stdin, the fill
     # marker and .agents/state/linkedin_read.json, updates linkedin_read.json only to consume
-    # a granted page, answers allow / deny / force_ask, never talks to the network.
+    # a granted page or count a scroll, answers allow / deny / force_ask, never talks to the network.
     "PreToolUse:python3 ../tools/submit_guard.py --antigravity",
     # /apply quality gate, see ALLOWED_HOOKS above.
     "Stop:python3 ../.claude/hooks/apply_gate_stop.py --antigravity",

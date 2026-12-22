@@ -4,7 +4,8 @@
       "command": "npx",
       "args": [
         "-y",
-        "@playwright/mcp@0.0.83"
+        "@playwright/mcp@0.0.83",
+        "--caps=vision"
       ]
     },
     "camofox-browser": {

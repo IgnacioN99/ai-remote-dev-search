@@ -206,5 +206,148 @@ class AntigravityReadOnly(Base):
         self.assertEqual(self.ag("mcp_agentbrowser_frobnicate", {})[0], "allow")
 
 
+WHEEL = "mcp__playwright__browser_mouse_wheel"
+COORD = (("browser_mouse_click_xy", {"x": 640, "y": 400, "element": "Next"}),
+         ("browser_mouse_drag_xy", {"startX": 1, "startY": 2, "endX": 3, "endY": 4}),
+         ("browser_mouse_down", {}), ("browser_mouse_up", {"button": "left"}),
+         ("browser_mouse_move_xy", {"x": 10, "y": 10}))
+
+
+class ClaudeScroll(Base):
+    """Issue #45: playwright's only scroll tool (browser_mouse_wheel, --caps=vision) is
+    allowed in read-only mode as a bounded vertical scroll, capped per loaded page."""
+
+    def loaded(self, **over):
+        self.arm(**dict(dict(granted_url=None, pages_loaded=1, pages_reported=0), **over))
+
+    def test_vertical_scroll_passes_and_is_counted_across_calls(self):
+        self.loaded()
+        self.assertEqual(self.claude(WHEEL, {"deltaX": 0, "deltaY": 1200})[0], "allow")
+        self.assertEqual(self.claude(WHEEL, {"deltaY": -800})[0], "allow")
+        self.assertEqual(self.claude(WHEEL, {"deltaY": 3000})[0], "allow")
+        self.assertEqual(self.marker()["scrolls_on_page"], 3)
+
+    def test_horizontal_oversized_and_malformed_scrolls_are_denied_and_not_counted(self):
+        self.loaded()
+        for args in ({"deltaX": 300, "deltaY": 500}, {"deltaX": -1, "deltaY": 0},
+                     {"deltaY": 3001}, {"deltaY": -5000}, {"deltaY": 0}, {},
+                     {"deltaY": True}, {"deltaY": "lots"}, {"deltaY": float("1e309")},
+                     {"deltaY": 500, "DELTAY": 99999}, {"deltaY": 500, "x": 10}):
+            self.assert_ro_deny(self.claude(WHEEL, args), f"wheel {args}")
+        self.assertEqual(self.marker().get("scrolls_on_page", 0), 0,
+                         "a denied scroll must not be counted")
+
+    def test_scroll_before_any_page_is_loaded_is_denied(self):
+        self.arm(granted_url=None)
+        self.assert_ro_deny(self.claude(WHEEL, {"deltaY": 600}), "scroll with no loaded page")
+
+    def test_cap_per_page_then_reset_by_the_next_granted_page(self):
+        self.loaded(scrolls_on_page=29)
+        self.assertEqual(self.claude(WHEEL, {"deltaY": 900})[0], "allow")
+        self.assertEqual(self.marker()["scrolls_on_page"], 30)
+        decision, reason = self.claude(WHEEL, {"deltaY": 900})
+        self.assertEqual(decision, "deny")
+        self.assertIn("linkedin-read", reason)
+        self.assertIn("scroll cap", reason)
+        self.assertNotIn("unresolved", reason)
+        self.assertEqual(self.marker()["scrolls_on_page"], 30)
+        # the next page is granted and loaded: the count starts again
+        m = self.marker()
+        m["granted_url"] = JANE_ACTIVITY
+        self.marker_path.write_text(json.dumps(m), encoding="utf-8")
+        self.assertEqual(self.claude("mcp__playwright__browser_navigate", {"url": JANE_ACTIVITY})[0],
+                         "allow")
+        self.assertEqual(self.marker()["scrolls_on_page"], 0)
+        self.assertEqual(self.claude(WHEEL, {"deltaY": 900})[0], "allow")
+        self.assertEqual(self.marker()["scrolls_on_page"], 1)
+
+    def test_coordinate_mouse_tools_are_denied_in_read_mode(self):
+        self.loaded()
+        for tool, args in COORD:
+            self.assert_ro_deny(self.claude("mcp__playwright__" + tool, args), tool)
+
+    def test_scroll_cap_constants_match_linkedin_read(self):
+        sys.path.insert(0, str(REPO / "tools"))
+        try:
+            import linkedin_read
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(linkedin_read.SCROLL_TOOL, "browser_mouse_wheel")
+        self.assertEqual((linkedin_read.MAX_SCROLL_DELTA, linkedin_read.MAX_SCROLLS_PER_PAGE),
+                         (3000, 30))
+
+
+class CoordinateToolsOutsideReadMode(Base):
+    """No read marker: the coordinate click tools are never a way around the submit guard."""
+
+    def fill(self):
+        (self.root / ".agents" / "state" / "fill.json").write_text(json.dumps(
+            {"slug": "examplecorp_data-engineer", "started_at": now().isoformat()}), encoding="utf-8")
+
+    def test_coordinate_clicks_are_denied_during_a_fill_even_with_a_harmless_label(self):
+        self.fill()
+        for tool, args in COORD[:4]:
+            self.assertEqual(self.claude("mcp__playwright__" + tool, args)[0], "deny", tool)
+            self.assertEqual(self.lazy("playwright", tool, args)[0], "deny", tool)
+            self.assertEqual(self.ag("mcp_playwright_" + tool, args)[0], "deny", tool)
+
+    def test_coordinate_clicks_are_denied_outside_a_fill(self):
+        for tool, args in COORD[:4]:
+            self.assertEqual(self.claude("mcp__playwright__" + tool, args)[0], "deny", tool)
+
+    def test_wheel_cannot_press_anything_and_stays_allowed_during_a_fill(self):
+        self.fill()
+        self.assertEqual(self.claude(WHEEL, {"deltaX": 0, "deltaY": 400})[0], "allow")
+        self.assertEqual(self.lazy("playwright", "browser_mouse_wheel", {"deltaY": 400})[0], "allow")
+        self.assertEqual(self.ag("mcp_playwright_browser_mouse_wheel", {"deltaY": 400})[0], "allow")
+
+    def test_coordinate_move_is_denied_during_a_fill_only(self):
+        move = {"x": 1, "y": 2}
+        self.assertEqual(self.claude("mcp__playwright__browser_mouse_move_xy", move)[0], "allow")
+        self.fill()
+        self.assertEqual(self.claude("mcp__playwright__browser_mouse_move_xy", move)[0], "deny")
+        self.assertEqual(self.lazy("playwright", "browser_mouse_move_xy", move)[0], "deny")
+        self.assertEqual(self.ag("mcp_playwright_browser_mouse_move_xy", move)[0], "deny")
+
+
+class AntigravityScroll(Base):
+    def loaded(self, **over):
+        self.arm(**dict(dict(granted_url=None, pages_loaded=1), **over))
+
+    def test_lazy_and_eager_vertical_scroll_pass_and_count(self):
+        self.loaded()
+        self.assertEqual(self.lazy("playwright", "browser_mouse_wheel", {"deltaX": 0, "deltaY": 1500})[0],
+                         "allow")
+        self.assertEqual(self.ag("call_mcp_tool", {"ServerName": "playwright",
+                                                   "ToolName": "browser_mouse_wheel",
+                                                   "Arguments": {"deltaY": "-700"}})[0], "allow")
+        self.assertEqual(self.ag("mcp_playwright_browser_mouse_wheel", {"deltaY": 700})[0], "allow")
+        self.assertEqual(self.marker()["scrolls_on_page"], 3)
+
+    def test_lazy_and_eager_bad_scrolls_are_denied(self):
+        self.loaded()
+        for args in ({"deltaX": 200, "deltaY": 200}, {"deltaY": 4000}, {"deltaY": "1e9"}):
+            decision, reason = self.lazy("playwright", "browser_mouse_wheel", args)
+            self.assertEqual(decision, "deny", args)
+            self.assertIn("linkedin-read", reason)
+            self.assertNotIn("unresolved", reason)
+            self.assertEqual(self.ag("mcp_playwright_browser_mouse_wheel", args)[0], "deny", args)
+        self.assertEqual(self.marker().get("scrolls_on_page", 0), 0)
+
+    def test_cap_reached_denies_in_antigravity(self):
+        self.loaded(scrolls_on_page=30)
+        decision, reason = self.lazy("playwright", "browser_mouse_wheel", {"deltaY": 500})
+        self.assertEqual(decision, "deny")
+        self.assertIn("scroll cap", reason)
+
+    def test_coordinate_tools_are_denied_in_read_mode(self):
+        self.loaded()
+        for tool, args in COORD:
+            decision, reason = self.lazy("playwright", tool, args)
+            self.assertEqual(decision, "deny", tool)
+            self.assertIn("linkedin-read", reason, tool)
+            self.assertEqual(self.ag("mcp_playwright_" + tool, args)[0], "deny", tool)
+
+
 if __name__ == "__main__":
     unittest.main()
