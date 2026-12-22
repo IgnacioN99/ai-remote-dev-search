@@ -172,7 +172,8 @@ ALLOWED_IGNORE_NEGATIONS = {
 
 # Hook commands the template legitimately ships, as "<Event>:<command>" strings.
 # Reviewed hooks: the operator-mode framework guard (stdlib Python shipped in this repo,
-# only reads the edit target's git status, can only deny a write (file tools and Bash), never runs network or
+# only reads the edit target's git status, can only deny a write (file tools and Bash) or ask before
+# `linkedin_read.py clear-cooldown --confirm`, never runs network or
 # shell commands of its own - see .claude/hooks/guard_framework.py) and the /apply
 # quality gate (see its entry's comment below).
 #
@@ -210,7 +211,8 @@ REQUIRED_GUARD_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
 # as ALLOWED_HOOKS: Antigravity runs them on every matching event in a workspace that has
 # this repo open. Commands run from .agents/ (the directory holding hooks.json).
 ALLOWED_ANTIGRAVITY_HOOKS: set[str] = {
-    # Operator-mode framework guard (file tools and run_command): can only deny or ask.
+    # Operator-mode framework guard (file tools and run_command): can only deny, ask, or
+    # force_ask (`linkedin_read.py clear-cooldown --confirm` always needs the human).
     "PreToolUse:python3 ../.claude/hooks/guard_framework.py --antigravity",
     # Submit guard for browser MCP tools (matcher call_mcp_tool|mcp_.*): reads stdin, the fill
     # marker and .agents/state/linkedin_read.json, updates linkedin_read.json only to consume
