@@ -94,6 +94,32 @@ class Parity(unittest.TestCase):
                          "the registered Antigravity command must enforce the read-only mode")
         self.assertIn("linkedin-read", out.get("reason", ""))
 
+    def test_both_registrations_allow_a_bounded_vertical_wheel_scroll_only(self):
+        """Issue #45: the registered commands of both runtimes count a vertical
+        browser_mouse_wheel on a loaded page and deny a horizontal one."""
+        marker = self.root / ".agents" / "state" / "linkedin_read.json"
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        data.update(pages_granted=1, pages_loaded=1)
+        marker.write_text(json.dumps(data), encoding="utf-8")
+        (_, claude_cmd), (_, ag_cmd) = claude_guard_entries()[0], antigravity_guard_entries()[0]
+
+        def claude(args):
+            out = self.run_cmd(claude_cmd, {"session_id": "s1", "hook_event_name": "PreToolUse",
+                                            "tool_name": "mcp__playwright__browser_mouse_wheel",
+                                            "tool_input": args}, REPO)
+            return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+        def antigravity(args):
+            return self.run_cmd(ag_cmd, {"toolCall": {"id": "t1", "name": "call_mcp_tool", "args": {
+                "ServerName": "playwright", "ToolName": "browser_mouse_wheel",
+                "Arguments": args}}, "conversationId": "conv-1"}, REPO / ".agents").get("decision")
+
+        self.assertEqual(claude({"deltaX": 0, "deltaY": 1000}), "allow")
+        self.assertEqual(antigravity({"deltaY": 1000}), "allow")
+        self.assertEqual(claude({"deltaX": 500, "deltaY": 0}), "deny")
+        self.assertEqual(antigravity({"deltaX": 500, "deltaY": 0}), "deny")
+        self.assertEqual(json.loads(marker.read_text(encoding="utf-8"))["scrolls_on_page"], 2)
+
     def test_both_commands_are_reviewed_in_security_guards(self):
         src = (REPO / "tools" / "security_guards.py").read_text(encoding="utf-8")
         self.assertTrue(f"'PreToolUse:{CLAUDE_CMD}'" in src, "ALLOWED_HOOKS must list the guard")

@@ -25,7 +25,7 @@ JANE_ACTIVITY = "https://www.linkedin.com/in/jane-doe-example/recent-activity/al
 JOHN = "https://www.linkedin.com/in/john-roe-example/"
 JOHN_ACTIVITY = "https://www.linkedin.com/in/john-roe-example/recent-activity/all/"
 MARKER_KEYS = {"version", "started_at", "expires_at", "max_pages", "pages_granted",
-               "pages_loaded", "pages_reported", "granted_url", "allowed"}
+               "pages_loaded", "pages_reported", "granted_url", "allowed", "scrolls_on_page"}
 
 
 def git_env() -> dict:

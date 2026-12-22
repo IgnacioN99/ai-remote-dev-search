@@ -191,6 +191,18 @@ per-file diff commands.
 
 ### Fixed
 
+- **`/scrape recruiters` can scroll long LinkedIn pages in the read-only tier** (#45). The
+  playwright MCP server now starts with `--caps=vision` (`.mcp.json`, regenerated
+  `.agents/mcp_config.json`; verified against `@playwright/mcp@0.0.83`'s `tools/list`), which
+  adds `browser_mouse_wheel`. While the LinkedIn-read marker is active, `tools/submit_guard.py`
+  allows it only as a vertical scroll (`deltaX` 0 or absent, 0 < |`deltaY`| <= 3000) on a
+  loaded page, at most 30 per page, counted in the marker's `scrolls_on_page` (reset when the
+  next grant is used), in Claude Code and Antigravity. The other vision tools are guarded:
+  `browser_mouse_click_xy`, `browser_mouse_drag_xy`, `browser_mouse_down` and `browser_mouse_up`
+  are always denied (a coordinate click carries no label, so it could press Submit during an
+  `/apply` fill), and `browser_mouse_move_xy` is denied during fills and in the read-only
+  tier. Restart the session (or reload MCP servers in Antigravity) to pick up the new flag. Pinned by
+  `tests/test_submit_guard_linkedin_read.py` and `tests/test_linkedin_read_hook_parity.py`.
 - **brief.md no longer states an invented salary floor** (#43). `tools/candidate_profile.py` and
   `tools/prime_job.py` carried built-in contractor and local salary amounts that replaced the
   profile's value whenever the parser missed it (an indented sub-bullet, a `Formal ...` label

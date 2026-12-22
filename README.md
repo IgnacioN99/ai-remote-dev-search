@@ -373,13 +373,13 @@ python3 tools/sync_mcp_config.py --check  # exits 1 on drift (also reported by t
 
 ### 1. Browser Automation (Playwright MCP)
 * **Purpose:** Enables autonomous parsing of JavaScript-heavy job boards (Lever, Greenhouse, Workday, Ashby), extracting screening questions, and executing form submissions.
-* **Configuration** (package [`@playwright/mcp`](https://www.npmjs.com/package/@playwright/mcp); the older `@modelcontextprotocol/server-playwright` name does not exist on npm). Optional flags such as `--headless` or `--browser chromium` are listed by `npx @playwright/mcp@0.0.83 --help`. The version is pinned rather than `@latest`, so a new upstream release cannot change what runs without review. To upgrade, bump it in `.mcp.json` (check `npm view @playwright/mcp version`) and run `python3 tools/sync_mcp_config.py`:
+* **Configuration** (package [`@playwright/mcp`](https://www.npmjs.com/package/@playwright/mcp); the older `@modelcontextprotocol/server-playwright` name does not exist on npm). Optional flags such as `--headless` or `--browser chromium` are listed by `npx @playwright/mcp@0.0.83 --help`. `--caps=vision` enables the coordinate tools; the repo needs it only for `browser_mouse_wheel`, the one scroll tool the read-only LinkedIn tier of `/scrape recruiters` may use (`tools/submit_guard.py` always denies the coordinate click, drag and mouse-button tools, which carry no label it could check for Submit). The version is pinned rather than `@latest`, so a new upstream release cannot change what runs without review. To upgrade, bump it in `.mcp.json` (check `npm view @playwright/mcp version`) and run `python3 tools/sync_mcp_config.py`:
   ```json
   {
     "mcpServers": {
       "playwright": {
         "command": "npx",
-        "args": ["-y", "@playwright/mcp@0.0.83"]
+        "args": ["-y", "@playwright/mcp@0.0.83", "--caps=vision"]
       }
     }
   }
