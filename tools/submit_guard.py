@@ -34,7 +34,8 @@ Google Antigravity (`--antigravity`, .agents/hooks.json matcher `call_mcp_tool|m
   Always-Allow grants).
 
 Always exits 0. Never talks to the network or the browser. It writes exactly one file,
-.agents/state/linkedin_read.json, and only to consume a granted page (below).
+.agents/state/linkedin_read.json, and only to consume a granted page or count a scroll
+(below).
 
 Fill state: `python3 tools/apply_state.py fill-start <slug>` writes
 <root>/.agents/state/fill.json; while it exists and is under 12 hours old the hook is
@@ -49,8 +50,9 @@ Always on, fill or not: a click whose label or selector names a submit, and a sc
 submits a form, are denied. The user clicks Submit. Playwright's coordinate tools
 (--caps=vision: browser_mouse_click_xy, _drag_xy, _down, _up; COORD_TOOLS) are denied
 always: a click at x/y carries no label the guard could check, and any label sent with it
-is ignored by the server. browser_mouse_move_xy and browser_mouse_wheel cannot press
-anything and are left alone outside the read-only mode.
+is ignored by the server. browser_mouse_move_xy is denied while a fill is armed (it has no
+label either); browser_mouse_wheel cannot press anything and is left alone outside the
+read-only mode.
 
 Read-only LinkedIn mode (/scrape Step 1d): while <root>/.agents/state/linkedin_read.json
 (written by tools/linkedin_read.py start) is active - present, readable and not expired -
@@ -216,6 +218,10 @@ def decide(tool_name: str, tool_input: dict, filling: bool) -> Optional[tuple]:
 
     if not filling:
         return None
+
+    if short == "browser_mouse_move_xy":
+        return ("deny", "a form fill is in progress; coordinate mouse moves carry no label and "
+                        "are blocked until `apply_state.py fill-done`.")
 
     if short == "agent_browser_flow_run":
         return ("deny", "a form fill is in progress; replaying a recorded flow could press Submit.")
@@ -485,7 +491,14 @@ def record_effect(root: Path, effect: tuple) -> bool:
             marker.update(granted_url=None, pages_loaded=int(marker.get("pages_loaded") or 0) + 1,
                           last_loaded_url=url, scrolls_on_page=0)
         elif kind == "scroll":
-            marker["scrolls_on_page"] = int(marker.get("scrolls_on_page") or 0) + 1
+            try:
+                from linkedin_read import MAX_SCROLLS_PER_PAGE
+            except ImportError:  # pragma: no cover - import-path variant
+                from tools.linkedin_read import MAX_SCROLLS_PER_PAGE
+            count = int(marker.get("scrolls_on_page") or 0)
+            if count >= MAX_SCROLLS_PER_PAGE:  # re-checked on the fresh read
+                return False
+            marker["scrolls_on_page"] = count + 1
         else:
             return False
         fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))

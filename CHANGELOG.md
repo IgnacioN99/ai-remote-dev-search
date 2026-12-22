@@ -200,7 +200,7 @@ per-file diff commands.
   next grant is used), in Claude Code and Antigravity. The other vision tools are guarded:
   `browser_mouse_click_xy`, `browser_mouse_drag_xy`, `browser_mouse_down` and `browser_mouse_up`
   are always denied (a coordinate click carries no label, so it could press Submit during an
-  `/apply` fill), and `browser_mouse_move_xy` is denied in the read-only tier. Restart the
+  `/apply` fill), and `browser_mouse_move_xy` is denied during fills and in the read-only tier. Restart the
   session (or reload MCP servers in Antigravity) to pick up the new flag. Pinned by
   `tests/test_submit_guard_linkedin_read.py` and `tests/test_linkedin_read_hook_parity.py`.
 - **Post leads and recruiter privacy.** `/apply` Step 1 classifies by host plus path: on

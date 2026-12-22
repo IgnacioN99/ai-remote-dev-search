@@ -295,12 +295,19 @@ class CoordinateToolsOutsideReadMode(Base):
         for tool, args in COORD[:4]:
             self.assertEqual(self.claude("mcp__playwright__" + tool, args)[0], "deny", tool)
 
-    def test_wheel_and_move_cannot_press_anything_and_stay_allowed(self):
+    def test_wheel_cannot_press_anything_and_stays_allowed_during_a_fill(self):
         self.fill()
         self.assertEqual(self.claude(WHEEL, {"deltaX": 0, "deltaY": 400})[0], "allow")
-        self.assertEqual(self.claude("mcp__playwright__browser_mouse_move_xy", {"x": 1, "y": 2})[0],
-                         "allow")
         self.assertEqual(self.lazy("playwright", "browser_mouse_wheel", {"deltaY": 400})[0], "allow")
+        self.assertEqual(self.ag("mcp_playwright_browser_mouse_wheel", {"deltaY": 400})[0], "allow")
+
+    def test_coordinate_move_is_denied_during_a_fill_only(self):
+        move = {"x": 1, "y": 2}
+        self.assertEqual(self.claude("mcp__playwright__browser_mouse_move_xy", move)[0], "allow")
+        self.fill()
+        self.assertEqual(self.claude("mcp__playwright__browser_mouse_move_xy", move)[0], "deny")
+        self.assertEqual(self.lazy("playwright", "browser_mouse_move_xy", move)[0], "deny")
+        self.assertEqual(self.ag("mcp_playwright_browser_mouse_move_xy", move)[0], "deny")
 
 
 class AntigravityScroll(Base):
