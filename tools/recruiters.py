@@ -6,6 +6,8 @@
     python3 tools/recruiters.py import-following FILE|-     # JSON [{"name", "profile_url"}]
     python3 tools/recruiters.py confirm <id|handle> --employer EMPLOYER
     python3 tools/recruiters.py remove <id|handle>
+    python3 tools/recruiters.py set-handle <id|handle|member id> --profile-url URL
+    python3 tools/recruiters.py mark-empty <id|handle|member id>
     python3 tools/recruiters.py list [--json]
     python3 tools/recruiters.py employer [--confirm NAME [--alias ALIAS ...] | --none]
     python3 tools/recruiters.py targets [--json]
@@ -27,6 +29,15 @@ Entries stored before this rule hold member ids lowercased beyond recovery: `lis
 them `needs_reimport` and `targets` skips them (counted, with a message) until the user
 re-runs `import-following` or re-adds the URL, which repairs the entry in place (employer
 and confirmed_on kept).
+
+Vanity handles (#49): the activity page of a member id (/in/ACoAA.../recent-activity/all/)
+renders empty even in a logged-in session, while /in/<member id>/ redirects to the vanity
+profile. So an entry whose handle is still a member id is a resolve target: `targets` gives
+it a `resolve_url` (/in/<member id>/) and no `activity_url`; tools/linkedin_read.py check-url
+stores the vanity handle the redirect landed on (set_handle), and `set-handle` does the same
+by hand. The member id stays in `member_id` for dedup (lookup matches id, handle or member
+id; the id never changes). `mark-empty` records an empty activity page and flags the entry
+`needs_resolve`, so the next run resolves it again through its member id.
 
 Current-employer exclusion (the user's rule): `employer` shows the current employer that
 tools/candidate_profile.py derives from the profile (never its fabricated fallback, never
@@ -145,6 +156,11 @@ def recruiter_id(handle: str) -> str:
     return "r-" + hashlib.sha1(handle.lower().encode("utf-8")).hexdigest()[:8]
 
 
+def is_member_id(handle) -> bool:
+    """A LinkedIn opaque member id (ACoAA...), as opposed to a vanity handle."""
+    return str(handle or "").lower().startswith("acoaa")
+
+
 def needs_reimport(handle) -> bool:
     """A LinkedIn member id (ACoAA...) stored lowercased by an older version: its case, and
     so its activity page, cannot be recovered; re-import or re-add the profile URL."""
@@ -177,10 +193,66 @@ def _is_stale(confirmed_on) -> bool:
 
 def _find(data: dict, key: str) -> Optional[dict]:
     key = str(key or "").strip().lower()
+    if not key:
+        return None
     for entry in data["recruiters"]:
-        if key in (str(entry.get("id", "")).lower(), str(entry.get("handle", "")).lower()):
+        if key in (str(entry.get("id", "")).lower(), str(entry.get("handle", "")).lower(),
+                   str(entry.get("member_id") or "").lower()):
             return entry
     return None
+
+
+def resolve_member_id(entry: dict) -> Optional[str]:
+    """The member id whose /in/<id>/ page must be opened to learn the vanity handle, or None.
+
+    An entry whose handle is still a member id always needs it; a vanity entry only after
+    mark-empty flagged it and when a usable (original-case) member id is stored."""
+    handle = str(entry.get("handle") or "")
+    if is_member_id(handle):
+        return None if needs_reimport(handle) else handle
+    member = str(entry.get("member_id") or "")
+    if entry.get("needs_resolve") and is_member_id(member) and not needs_reimport(member):
+        return member
+    return None
+
+
+def set_handle(data: dict, key: str, profile_url: str) -> dict:
+    """Store the vanity handle of the entry `key` (id, handle or member id); the member id
+    moves to `member_id`, the id is unchanged. ValueError for a bad URL, a member id, an
+    unknown entry or a handle another entry already has."""
+    canon = canonical_profile(profile_url)
+    if canon is None:
+        raise ValueError(f"not a LinkedIn member profile URL (/in/<handle>/): {profile_url}")
+    handle, url = canon
+    if is_member_id(handle):
+        raise ValueError("that is a member id, not a vanity handle: give the URL the profile "
+                         "page redirected to")
+    entry = _find(data, key)
+    if entry is None:
+        raise ValueError(f"no recruiter {key!r} in the list")
+    other = _find(data, handle)
+    if other is not None and other is not entry:
+        raise ValueError(f"the handle is already listed under {other.get('id')}: remove one entry first")
+    old = str(entry.get("handle") or "")
+    if is_member_id(old) and not entry.get("member_id"):
+        entry["member_id"] = old
+    entry["handle"], entry["profile_url"] = handle, url
+    entry.pop("needs_resolve", None)
+    entry["last_outcome"], entry["last_outcome_on"] = "resolved", today().isoformat()
+    return entry
+
+
+def mark_empty(data: dict, key: str) -> dict:
+    """Record an empty activity page; flag the entry for re-resolution when a usable member id
+    is stored (otherwise nothing could clear the flag). ValueError if unknown."""
+    entry = _find(data, key)
+    if entry is None:
+        raise ValueError(f"no recruiter {key!r} in the list")
+    member = str(entry.get("member_id") or "")
+    if is_member_id(member) and not needs_reimport(member):
+        entry["needs_resolve"] = True
+    entry["last_outcome"], entry["last_outcome_on"] = "empty", today().isoformat()
+    return entry
 
 
 # --- current employer (S-07) ---------------------------------------------------------------
@@ -213,7 +285,7 @@ def is_current_employer(company: str, data: dict) -> bool:
 def compute_targets(data: Optional[dict] = None) -> dict:
     """This run's recruiters; call only after employer_status() reports no confirmation need."""
     data = load_state() if data is None else data
-    targets, excluded, unconfirmed, reimport = [], 0, 0, 0
+    targets, excluded, unconfirmed, reimport, resolve = [], 0, 0, 0, 0
     for entry in data["recruiters"]:
         if not entry.get("employer"):
             unconfirmed += 1
@@ -225,11 +297,17 @@ def compute_targets(data: Optional[dict] = None) -> dict:
         if needs_reimport(handle):
             reimport += 1
             continue
+        member = resolve_member_id(entry)
+        resolve += bool(member)
         targets.append({"id": entry.get("id"), "handle": handle, "name": entry.get("name"),
-                        "activity_url": ACTIVITY_TEMPLATE.format(handle=handle),
+                        "needs_resolve": bool(member),
+                        # a member id's activity page renders empty (#49): resolve it first
+                        "activity_url": None if member else ACTIVITY_TEMPLATE.format(handle=handle),
+                        "resolve_url": f"https://www.linkedin.com/in/{member}/" if member else None,
+                        "last_outcome": entry.get("last_outcome"),
                         "stale": _is_stale(entry.get("confirmed_on"))})
     result = {"targets": targets, "excluded_current_employer": excluded, "unconfirmed": unconfirmed,
-              "needs_reimport": reimport}
+              "needs_reimport": reimport, "needs_resolve": resolve}
     if reimport:
         result["message"] = (f"{reimport} recruiter(s) skipped: their LinkedIn member id was stored "
                              f"lowercased and its activity page cannot be opened; {REIMPORT_HINT}.")
@@ -344,10 +422,30 @@ def cmd_remove(args) -> int:
     return 0
 
 
+def _set_or_mark(args, action) -> int:
+    data = load_state()
+    try:
+        entry = action(data)
+    except ValueError as exc:
+        return _fail(str(exc), 2)
+    save_state(data)
+    _emit({"status": entry.get("last_outcome"), "recruiter": entry})
+    return 0
+
+
+def cmd_set_handle(args) -> int:
+    return _set_or_mark(args, lambda data: set_handle(data, args.recruiter, args.profile_url))
+
+
+def cmd_mark_empty(args) -> int:
+    return _set_or_mark(args, lambda data: mark_empty(data, args.recruiter))
+
+
 def cmd_list(args) -> int:
     data = load_state()
     rows = [dict(r, unconfirmed=not r.get("employer"), stale=_is_stale(r.get("confirmed_on")),
-                 needs_reimport=needs_reimport(r.get("handle")))
+                 needs_reimport=needs_reimport(r.get("handle")),
+                 needs_resolve=bool(resolve_member_id(r)) or bool(r.get("needs_resolve")))
             for r in data["recruiters"]]
     reimport = sum(1 for r in rows if r["needs_reimport"])
     hint = (f"{reimport} recruiter(s) flagged needs_reimport (member id stored lowercased, "
@@ -362,7 +460,8 @@ def cmd_list(args) -> int:
     print(f"{'id':<11} {'handle':<32} {'employer':<28} flags")
     for r in rows:
         flags = ",".join(f for f, on in (("unconfirmed", r["unconfirmed"]), ("stale", r["stale"]),
-                                          ("needs_reimport", r["needs_reimport"])) if on)
+                                          ("needs_reimport", r["needs_reimport"]),
+                                          ("needs_resolve", r["needs_resolve"])) if on)
         print(f"{r.get('id', ''):<11} {r.get('handle', ''):<32} {str(r.get('employer') or '-'):<28} {flags}")
     if hint:
         print(hint)
@@ -434,7 +533,15 @@ def main(argv: Optional[list] = None) -> int:
     p = sub.add_parser("remove", help="remove a recruiter")
     p.add_argument("recruiter", help="id or handle")
     p.set_defaults(func=cmd_remove)
-    p = sub.add_parser("list", help="list recruiters with unconfirmed/stale/needs_reimport flags")
+    p = sub.add_parser("set-handle", help="store a recruiter's vanity handle (member id kept)")
+    p.add_argument("recruiter", help="id, handle or member id")
+    p.add_argument("--profile-url", required=True, help="the vanity profile URL (/in/<handle>/)")
+    p.set_defaults(func=cmd_set_handle)
+    p = sub.add_parser("mark-empty", help="record an empty activity page (flags needs_resolve)")
+    p.add_argument("recruiter", help="id, handle or member id")
+    p.set_defaults(func=cmd_mark_empty)
+    p = sub.add_parser("list", help="list recruiters with unconfirmed/stale/needs_reimport/"
+                                    "needs_resolve flags")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("employer", help="show or confirm the current employer")

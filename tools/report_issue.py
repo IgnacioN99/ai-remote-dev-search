@@ -479,7 +479,7 @@ def load_application_terms(applications_dir: Path = APPLICATIONS_DIR) -> List[st
 
 
 def load_recruiter_terms(path: Path = RECRUITERS_JSON) -> List[str]:
-    """Each followed recruiter's name and handle (and the handle with hyphens as spaces)
+    """Each followed recruiter's name, handle and member id (handles also with hyphens as spaces)
     from the gitignored tools/recruiters.py list. Missing or unreadable -> []."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -493,10 +493,11 @@ def load_recruiter_terms(path: Path = RECRUITERS_JSON) -> List[str]:
         name = entry.get("name")
         if isinstance(name, str) and name.strip():
             terms.append(name.strip())
-        handle = entry.get("handle")
-        if isinstance(handle, str) and handle.strip():
-            terms.append(handle.strip())
-            terms.append(handle.strip().replace("-", " "))
+        for key in ("handle", "member_id"):
+            handle = entry.get(key)
+            if isinstance(handle, str) and handle.strip():
+                terms.append(handle.strip())
+                terms.append(handle.strip().replace("-", " "))
     return terms
 
 

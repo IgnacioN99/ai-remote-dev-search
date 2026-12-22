@@ -3,9 +3,10 @@
 
     python3 tools/linkedin_read.py start --accept-account-risk [--max-pages N] [--ttl-minutes M] [--following]
     python3 tools/linkedin_read.py grant <url>        # allow exactly one navigation to <url>
-    python3 tools/linkedin_read.py check-url <url>    # report the URL the page landed on
+    python3 tools/linkedin_read.py check-url <url> [--empty]  # report the URL the page landed on
     python3 tools/linkedin_read.py status
     python3 tools/linkedin_read.py clear [--reason done|login|challenge]
+    python3 tools/linkedin_read.py clear-cooldown [--confirm]  # ONLY on the user's explicit instruction
 
 LinkedIn can restrict or suspend an account for automated activity even when the agent
 only reads, so the tier starts only after the user's explicit yes for this run
@@ -19,7 +20,18 @@ only reads, so the tier starts only after the user's explicit yes for this run
     PACE_SECONDS between grants (`grant` blocks until they have passed);
   * an immediate stop on any LinkedIn challenge, login, signup or authwall page: the
     marker is deleted, and after a /checkpoint/ page (LinkedIn's security verification)
-    no new run starts for COOLDOWN_HOURS (ledger .agents/state/linkedin_read_log.json).
+    no new run starts for COOLDOWN_HOURS (ledger .agents/state/linkedin_read_log.json,
+    which records the reason; `clear-cooldown --confirm` removes a cooldown recorded with
+    a wrong reason, run only on the user's explicit instruction).
+
+Vanity handles (#49): a recruiter still stored under a LinkedIn member id gets a resolve
+page /in/<member id>/ (granted by exact match, never as a prefix) instead of an activity
+page, because the member id's activity page renders empty. When check-url reports that a
+resolve page redirected to a bare /in/<vanity>/ profile, it stores the vanity handle through
+tools/recruiters.py and allows that recruiter's activity page for the rest of the run. An
+activity page that loads LinkedIn's own header and footer but no posts is reported with
+`check-url <url> --empty`: the recruiter is flagged for re-resolution, the run goes on, and
+no cooldown is recorded.
 
 While the marker is active, tools/submit_guard.py turns the browser MCP servers read-only
 (snapshot, text, screenshot, scroll and wait tools; no clicks, typing, camofox, browser
@@ -100,8 +112,14 @@ PROBE_URL = "https://example.com/?linkedin-read-probe"
 #     pages at /authwall, /checkpoint/lg/login and /login; a bare /checkpoint/challenge/
 #     returned 404 (real challenge URLs carry a token, hence the /checkpoint/ prefix);
 #     repeated anonymous requests got HTTP 999 (LinkedIn's block status), which a browser
-#     shows as an error page with an unchanged URL, so the skill treats an empty or error
-#     page as a challenge too (`clear --reason challenge`).
+#     shows as an error page with an unchanged URL, so the skill treats a browser error page
+#     as a challenge too (`clear --reason challenge`). An activity page that renders
+#     LinkedIn's logged-in header and footer with no posts is not a block (#49: member-id
+#     activity pages render exactly that); it is reported with `check-url --empty`.
+# (f) Member-id profile /in/<ACoAA...>/: reported in #49 (logged-in session, not verified
+#     here) to redirect to the vanity profile /in/<handle>/, while
+#     /in/<ACoAA...>/recent-activity/all/ does not redirect and renders empty. Resolve pages
+#     are granted by exact match only; a landing that did not redirect is 'unresolved'.
 ACTIVITY_TEMPLATE = "/in/{handle}/recent-activity/all/"
 ACTIVITY_PREFIX = "/in/{handle}/recent-activity/"
 FOLLOWING_URLS = ["https://www.linkedin.com/mynetwork/network-manager/people-follow/following/"]
@@ -155,6 +173,34 @@ def canonical_url(url) -> Optional[str]:
     if not path.endswith("/"):
         path += "/"
     return "https://www.linkedin.com" + path
+
+
+def display_url(url) -> Optional[str]:
+    """canonical_url() with the path's case kept: what grant prints and the browser opens."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not _LINKEDIN_HOST.match(host):
+        return None
+    path = parts.path or "/"
+    return "https://www.linkedin.com" + (path if path.endswith("/") else path + "/")
+
+
+def _allowed(canon: Optional[str], marker: dict) -> bool:
+    """Activity pages by prefix; resolve pages (/in/<member id>/) by exact match only."""
+    if canon is None:
+        return False
+    return canon in (marker.get("resolve") or {}) or \
+        any(canon.startswith(prefix) for prefix in marker.get("allowed") or [])
+
+
+def profile_root_handle(url) -> Optional[str]:
+    """The handle (original case) of a bare LinkedIn profile URL /in/<handle>/, else None."""
+    path = urlsplit(display_url(url) or "").path
+    segments = [s for s in path.split("/") if s]
+    return segments[1] if len(segments) == 2 and segments[0].lower() == "in" else None
 
 
 def challenge_kind(url) -> Optional[str]:
@@ -260,8 +306,8 @@ def _ledger() -> dict:
     return data if isinstance(data, dict) else {"last_checkpoint_at": None}
 
 
-def _record_checkpoint() -> None:
-    _write_json(LEDGER, {"last_checkpoint_at": now().isoformat()})
+def _record_checkpoint(reason: str) -> None:
+    _write_json(LEDGER, {"last_checkpoint_at": now().isoformat(), "reason": reason})
 
 
 def cooldown_until() -> Optional[datetime.datetime]:
@@ -311,15 +357,21 @@ def cmd_start(args) -> int:
                           f"{until.isoformat()} (use the manual tier)",
                        cooldown_until=until.isoformat())
     targets = recruiters.compute_targets(data)["targets"]
-    pages = ["https://www.linkedin.com" + ACTIVITY_TEMPLATE.format(handle=t["handle"]) for t in targets]
     # pages keep the handle's case (LinkedIn member ids are case-sensitive); allowed prefixes
-    # are compared with canonical_url(), which lowercases the path, so they are lowercased too.
-    allowed = [canonical_url("https://www.linkedin.com" + ACTIVITY_PREFIX.format(handle=t["handle"]))
-               for t in targets]
+    # and resolve pages are compared with canonical_url(), which lowercases the path.
+    pages, allowed, resolve = [], [], {}
+    for t in targets:
+        if t.get("resolve_url"):
+            pages.append(t["resolve_url"])
+            resolve[canonical_url(t["resolve_url"])] = t["id"]
+        else:
+            pages.append("https://www.linkedin.com" + ACTIVITY_TEMPLATE.format(handle=t["handle"]))
+            allowed.append(canonical_url("https://www.linkedin.com"
+                                         + ACTIVITY_PREFIX.format(handle=t["handle"])))
     if args.following:
         allowed += [canonical_url(u) for u in FOLLOWING_URLS]
         pages = [canonical_url(u) for u in FOLLOWING_URLS] + pages
-    if not allowed:
+    if not allowed and not resolve:
         return _refuse(3, "nothing to read: no confirmed recruiter outside the current employer "
                           "(add or confirm recruiters, or pass --following to capture the list)")
 
@@ -327,7 +379,8 @@ def cmd_start(args) -> int:
     marker = {"version": 1, "started_at": started.isoformat(),
               "expires_at": (started + datetime.timedelta(minutes=args.ttl_minutes)).isoformat(),
               "max_pages": args.max_pages, "pages_granted": 0, "pages_loaded": 0, "pages_reported": 0,
-              "granted_url": None, "allowed": allowed, "last_grant_at": None, "scrolls_on_page": 0}
+              "granted_url": None, "allowed": allowed, "resolve": resolve, "last_grant_at": None,
+              "scrolls_on_page": 0}
     _write_json(MARKER, marker)
     _emit({"status": "started", "expires_at": marker["expires_at"], "max_pages": args.max_pages,
            "pages": pages, "probe_url": PROBE_URL,
@@ -340,7 +393,7 @@ def cmd_grant(args) -> int:
     if state != "active":
         return _refuse(3, f"no active LinkedIn-read marker ({state}); run start first")
     canon = canonical_url(args.url)
-    if canon is None or not any(canon.startswith(prefix) for prefix in marker.get("allowed") or []):
+    if not _allowed(canon, marker):
         return _refuse(2, f"not an allowed page for this run: {args.url}")
     if int(marker.get("pages_granted") or 0) >= int(marker.get("max_pages") or 0):
         return _refuse(4, f"page cap reached ({marker.get('max_pages')} pages); clear the marker")
@@ -359,8 +412,71 @@ def cmd_grant(args) -> int:
     fresh.update(granted_url=canon, pages_granted=int(fresh.get("pages_granted") or 0) + 1,
                  last_grant_at=now().isoformat())
     _write_json(MARKER, fresh)
-    _emit({"granted_url": canon, "pages_left": int(fresh["max_pages"]) - fresh["pages_granted"]})
+    # Print the URL in its original case (member ids are case-sensitive); the marker keeps
+    # the lowercased canonical form the guard compares with.
+    _emit({"granted_url": display_url(args.url),
+           "pages_left": int(fresh["max_pages"]) - fresh["pages_granted"]})
     return 0
+
+
+def _resolved_landing(marker: dict, url: str) -> Optional[tuple]:
+    """(recruiter id, resolve page) when the page just loaded was a resolve page, else None."""
+    if int(marker.get("pages_loaded") or 0) <= int(marker.get("pages_reported") or 0):
+        return None
+    last = marker.get("last_loaded_url")
+    rid = (marker.get("resolve") or {}).get(last)
+    return (rid, last) if rid else None
+
+
+def _report(marker: dict, **out) -> int:
+    marker["pages_reported"] = int(marker.get("pages_loaded") or 0)
+    _write_json(MARKER, marker)
+    out["pages_left"] = int(marker.get("max_pages") or 0) - int(marker.get("pages_granted") or 0)
+    _emit(out)
+    return 0
+
+
+def _check_resolve(marker: dict, url: str, landing: tuple) -> Optional[int]:
+    """check-url after a resolve page: store the vanity handle it redirected to."""
+    rid, page = landing
+    import recruiters  # noqa: E402  (tools/ is on sys.path: see main)
+
+    handle = profile_root_handle(url)
+    if canonical_url(url) == page or handle:  # a resolve page is granted once per run
+        marker["resolve"] = {k: v for k, v in (marker.get("resolve") or {}).items() if k != page}
+    if canonical_url(url) == page or (handle and recruiters.is_member_id(handle)):
+        return _report(marker, status="unresolved", id=rid,
+                       next="the profile did not redirect to a vanity handle: skip this "
+                            "recruiter (no cooldown) and go on")
+    if not handle:
+        return None  # not a bare profile page: the generic check decides (unexpected)
+    data = recruiters.load_state()
+    try:
+        recruiters.set_handle(data, rid, url)
+    except ValueError as exc:
+        return _report(marker, status="unresolved", id=rid, error=str(exc),
+                       next="skip this recruiter (no cooldown) and go on")
+    recruiters.save_state(data)
+    marker.setdefault("allowed", []).append(
+        canonical_url("https://www.linkedin.com" + ACTIVITY_PREFIX.format(handle=handle)))
+    return _report(marker, status="resolved", id=rid,
+                   activity_url="https://www.linkedin.com" + ACTIVITY_TEMPLATE.format(handle=handle),
+                   next="grant and read activity_url")
+
+
+def _mark_empty(marker: dict, url: str) -> int:
+    import recruiters  # noqa: E402
+
+    match = re.match(r"^/in/([^/]+)/recent-activity/", urlsplit(display_url(url) or "").path)
+    data = recruiters.load_state()
+    try:
+        entry = recruiters.mark_empty(data, match.group(1) if match else "")
+    except ValueError as exc:
+        return _report(marker, status="empty", flagged=None, error=str(exc))
+    recruiters.save_state(data)
+    return _report(marker, status="empty", flagged=entry.get("id"),
+                   next="no cooldown: go on with the next page; the recruiter is re-resolved "
+                        "through its member id on the next run")
 
 
 def cmd_check_url(args) -> int:
@@ -368,7 +484,7 @@ def cmd_check_url(args) -> int:
     if kind:
         _delete_marker()
         if kind == "checkpoint":
-            _record_checkpoint()
+            _record_checkpoint("check-url landed on a LinkedIn /checkpoint/ page")
         _emit({"status": "challenge", "cooldown": kind == "checkpoint", "url": args.url,
                "next": "stop now; continue in the manual tier" + (
                    " (a login page: the user logs in by hand in the browser window first)"
@@ -382,6 +498,11 @@ def cmd_check_url(args) -> int:
     if state != "active":
         _emit({"status": "inactive"})
         return 0
+    landing = _resolved_landing(marker, args.url)
+    if landing is not None:  # a resolve page, even reported --empty, is never an activity page
+        code = _check_resolve(marker, args.url, landing)
+        if code is not None:
+            return code
     canon = canonical_url(args.url)
     if canon is None or not any(canon.startswith(prefix) for prefix in marker.get("allowed") or []):
         _delete_marker()
@@ -389,10 +510,9 @@ def cmd_check_url(args) -> int:
                "next": "the page is not one this run may read; the marker is cleared. Continue in "
                        "the manual tier."})
         return 1
-    marker["pages_reported"] = int(marker.get("pages_loaded") or 0)
-    _write_json(MARKER, marker)
-    _emit({"status": "ok", "pages_left": int(marker.get("max_pages") or 0) - int(marker.get("pages_granted") or 0)})
-    return 0
+    if args.empty:
+        return _mark_empty(marker, args.url)
+    return _report(marker, status="ok")
 
 
 def cmd_status(args) -> int:
@@ -412,14 +532,36 @@ def cmd_clear(args) -> int:
     existed = MARKER.exists()
     _delete_marker()
     if args.reason == "challenge":
-        _record_checkpoint()
+        _record_checkpoint("clear --reason challenge (security check, CAPTCHA, unusual-activity "
+                           "notice or error page seen in the browser)")
     _emit({"status": "cleared", "had_marker": existed, "reason": args.reason,
            "cooldown": args.reason == "challenge"})
     return 0
 
 
+def cmd_clear_cooldown(args) -> int:
+    """Remove a cooldown recorded with a wrong reason. Only on the user's explicit instruction."""
+    ledger = _ledger()
+    until = cooldown_until()
+    record = {"last_checkpoint_at": ledger.get("last_checkpoint_at"),
+              "reason": ledger.get("reason") or "not recorded",
+              "cooldown_until": until.isoformat() if until else None}
+    if until is None:
+        _emit(dict({"status": "no-cooldown"}, **record))
+        return 0
+    if not args.confirm:
+        return _refuse(2, "this removes the 24-hour cooldown after a LinkedIn security check; "
+                          "run it only when the user explicitly says the recorded reason is wrong, "
+                          "with --confirm", **record)
+    _write_json(LEDGER, {"last_checkpoint_at": None,
+                         "cleared": dict(record, cleared_at=now().isoformat())})
+    _emit(dict({"status": "cooldown-cleared"}, **record))
+    return 0
+
+
 def main(argv: Optional[list] = None) -> int:
     _force_utf8_output()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start", help="opt in for this run and write the marker")
@@ -434,12 +576,18 @@ def main(argv: Optional[list] = None) -> int:
     p.set_defaults(func=cmd_grant)
     p = sub.add_parser("check-url", help="report the URL the browser landed on")
     p.add_argument("url")
+    p.add_argument("--empty", action="store_true",
+                   help="the activity page showed LinkedIn's header and footer but no posts")
     p.set_defaults(func=cmd_check_url)
     p = sub.add_parser("status", help="marker and cooldown state")
     p.set_defaults(func=cmd_status)
     p = sub.add_parser("clear", help="end the run (delete the marker)")
     p.add_argument("--reason", choices=CLEAR_REASONS, default="done")
     p.set_defaults(func=cmd_clear)
+    p = sub.add_parser("clear-cooldown", help="remove a wrongly recorded cooldown (user's explicit "
+                                              "instruction only)")
+    p.add_argument("--confirm", action="store_true", help="the user asked for it explicitly")
+    p.set_defaults(func=cmd_clear_cooldown)
     args = ap.parse_args(argv)
     return args.func(args)
 
