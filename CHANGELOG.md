@@ -78,6 +78,16 @@ per-file diff commands.
   `04-job-evaluation.md` (1.5.0) gains the knockout-risk paragraph; if you keep a
   `04-job-evaluation.md.personal`, merge that paragraph into it. Pinned by
   `tests/test_stack_gap_brief_angles.py` and `tests/test_stack_gap_knockout_*.py`.
+- **Three portal search skills: `rubyonrails-search`, `justjoinit-search`, `arcdev-search`.**
+  The Rails Job Board (jobs.rubyonrails.org) via its public `jobs.json` feed; Just Join IT
+  (justjoin.it, Polish IT board, remote/B2B offers with salary ranges) via the offers embedded
+  in its server-rendered pages plus the offer page's JSON-LD (never the robots-disallowed
+  `/api/`); and Arc (arc.dev, remote-only, Arc-vetted roles with hourly/annual pay and a
+  per-country eligibility filter) via `__NEXT_DATA__`. Each has `search`/`detail`,
+  `--format json|table|plain`, `--jobage`, offline parsing tests against scrubbed fixtures
+  and live smoke tests gated by `PORTAL_LIVE`. Just Join IT and Arc carry a personal-use-only
+  warning (Arc's terms prohibit scraping). `/scrape` discovers them automatically; the README
+  install loop lists them.
 
 ### Changed
 

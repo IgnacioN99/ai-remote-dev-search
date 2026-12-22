@@ -1,0 +1,74 @@
+[
+  {
+    "id": 44835,
+    "title": "/^Full-?stack Engineer$/i",
+    "description": "We’re designing a product by engineers, for engineers. Our CTO, CEO, and COO are all software builders who understand what it takes to craft elegant, efficient, and delightful products. And we’re continuously looking for more amazing engineers to help us create high-quality software with exceptional UX—end to end.\r\n\r\nYou’ll do more than write code. You’ll shape the product user experience, polish user interface, optimize backend performance, benchmark database queries, and ship secure, scalable ",
+    "location": "North America & Europe",
+    "arrangement": "remote",
+    "salary": "$60K - $300K/year + equity",
+    "salary_currency": "USD",
+    "salary_period": "monthly",
+    "company": "Better Stack",
+    "company_website": "https://betterstack.com/",
+    "application_type": "url",
+    "application_url": "https://betterstack.com/careers/fullstack-engineer",
+    "term": {
+      "id": 1,
+      "name": "Full-time"
+    },
+    "category": {
+      "id": 300,
+      "name": "Senior"
+    },
+    "url": "https://jobs.rubyonrails.org/jobs/44835-full-stack-engineer-i-better-stack.json",
+    "created_at": "2026-11-23T10:40:30.455Z"
+  },
+  {
+    "id": 44740,
+    "title": "Lead Engineer, AI Accounting",
+    "description": "### About Exponent\r\n\r\nExponent is a financial platform built for franchise and multi-location restaurant operators. We offer three integrated products: financing programs including a charge card, acquisition and build-out loans, and an AI-powered Accountant. Operators get one place to manage spend, get growth capital and automate their financial operations. We have secured significant equity and credit capital, and we're backed by leading institutional investors and family offices who run large ",
+    "location": "New York, NY (Flatiron)",
+    "arrangement": "hybrid",
+    "salary": "160,000–200,000 + equity",
+    "salary_currency": "USD",
+    "salary_period": "yearly",
+    "company": "Exponent",
+    "company_website": "https://exponentfi.com",
+    "application_type": "email",
+    "application_email": "jobs@example.com",
+    "term": {
+      "id": 1,
+      "name": "Full-time"
+    },
+    "category": {
+      "id": 300,
+      "name": "Senior"
+    },
+    "url": "https://jobs.rubyonrails.org/jobs/44740-lead-engineer-ai-accounting-exponent.json",
+    "created_at": "2026-11-03T17:33:49.155Z"
+  },
+  {
+    "id": 44709,
+    "title": "Software Engineer (Full Stack)",
+    "description": "**About Donorbox**\r\nDonorbox is a leading fundraising platform and donor management system for nonprofit organizations. Our mission is to accelerate positive impact worldwide by helping nonprofits become highly effective at raising funds and managing their supporter base. Since 2014, we have powered more than 100,000 global organizations to raise over $4 billion in donations. 🚀\r\n\r\nOur fast-growing company is profitable and bootstrapped with a healthy run rate. We have a fully distributed and div",
+    "location": "Latin America",
+    "arrangement": "remote",
+    "salary": "58000",
+    "salary_currency": "USD",
+    "salary_period": "yearly",
+    "company": "Donorbox",
+    "company_website": "https://donorbox.org/",
+    "application_type": "url",
+    "application_url": "https://grnh.se/n8viemr75us",
+    "term": {
+      "id": 1,
+      "name": "Full-time"
+    },
+    "category": {
+      "id": 301,
+      "name": "Mid-level"
+    },
+    "url": "https://jobs.rubyonrails.org/jobs/44709-software-engineer-full-stack-donorbox.json",
+    "created_at": "2026-10-30T13:47:49.890Z"
+  }
+]
