@@ -8,7 +8,9 @@ tools/check_framework_immutable.py and .githooks/pre-commit against throwaway gi
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -281,6 +283,33 @@ class AntigravityHookTests(GuardFixture):
 
     def test_relative_target_uses_workspace(self):
         self.assertEqual(self.agy("write_to_file", {"TargetFile": "tools/x.py", "CodeContent": "x"})[0], "deny")
+
+    def test_current_file_tools_with_path_key(self):
+        """#35: current Antigravity file tools write_file/edit_file pass the target as `Path`."""
+        calls = {
+            "write_file": {"Content": "x\n", "Overwrite": "true", "Append": "false"},
+            "edit_file": {"Target": "readme", "Replacement": "hacked"},
+        }
+        for tool, extra in calls.items():
+            for rel, expected in [("README.md", "deny"), ("tools/x.py", "deny"), ("scratch/a.md", "ask")]:
+                for target in (rel, str(self.main / rel)):
+                    with self.subTest(tool=tool, target=target):
+                        decision, reason = self.agy(tool, {"Path": target, **extra})
+                        self.assertEqual(decision, expected, reason)
+                        if expected == "deny":
+                            self.assertIn("report_issue.py", reason)
+            with self.subTest(tool=tool, encoded=True):
+                self.assertEqual(self.agy(tool, {"Path": json.dumps(str(self.main / "README.md")), **extra})[0], "deny")
+            with self.subTest(tool=tool, worktree=True):
+                self.assertEqual(self.agy(tool, {"Path": str(self.wt / "README.md"), **extra}, workspace=self.wt)[0], "ask")
+
+    def test_path_is_an_explicit_file_key(self):
+        """`Path` must not depend on the generic *Path fallback, and must win over other args."""
+        guard = _load_guard()
+        self.assertIn("Path", guard.ANTIGRAVITY_FILE_KEYS)
+        payload = {"toolCall": {"name": "write_file", "args": {"Content": "x", "Path": "README.md"}},
+                   "workspacePaths": [str(self.main)]}
+        self.assertEqual(guard.parse_antigravity(payload)[0], "README.md")
 
     def test_malformed_input_answers_ask(self):
         out = json.loads(self.run_hook(None, antigravity=True, raw="garbage").stdout)
@@ -760,6 +789,13 @@ class PiiTermTests(GuardFixture):
         self.assertGreater(fast.scan_text("Zelda Quarry")[0], 0)
 
 
+def _load_guard():
+    spec = importlib.util.spec_from_file_location("guard_framework_under_test", HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class RegistrationTests(unittest.TestCase):
     def test_claude_settings_registers_allowlisted_hook(self):
         sys.path.insert(0, str(ROOT / "tools"))
@@ -782,8 +818,11 @@ class RegistrationTests(unittest.TestCase):
     def test_antigravity_hooks_json(self):
         data = json.loads((ROOT / ".agents" / "hooks.json").read_text(encoding="utf-8"))
         group = data["operator-mode-framework-guard"]["PreToolUse"][0]
-        for tool in ["write_to_file", "replace_file_content", "multi_replace_file_content"]:
-            self.assertIn(tool, group["matcher"])
+        # Current Antigravity file tools (#35) plus the legacy names older versions still send.
+        for tool in ["write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]:
+            self.assertTrue(re.fullmatch(group["matcher"], tool), f"matcher {group['matcher']!r} misses {tool}")
+        for tool in ["run_command", "view_file", "read_file", "call_mcp_tool"]:
+            self.assertFalse(re.fullmatch(group["matcher"], tool), f"matcher {group['matcher']!r} must not match {tool}")
         # Antigravity runs hook commands from the directory holding hooks.json (.agents/).
         self.assertEqual(group["hooks"][0]["command"], "python3 ../.claude/hooks/guard_framework.py --antigravity")
         # Shell writes go through the same guard (#11), as their own named hook so they can be

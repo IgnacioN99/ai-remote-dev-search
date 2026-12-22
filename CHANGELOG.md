@@ -103,6 +103,16 @@ per-file diff commands.
   tool on every site; an unresolvable Antigravity browser call or an unreadable marker fails
   closed. No new hook registration: both runtimes already run the guard. Pinned by
   `tests/test_submit_guard_linkedin_read.py` and `tests/test_linkedin_read_hook_parity.py`.
+- **Three portal search skills: `rubyonrails-search`, `justjoinit-search`, `arcdev-search`.**
+  The Rails Job Board (jobs.rubyonrails.org) via its public `jobs.json` feed; Just Join IT
+  (justjoin.it, Polish IT board, remote/B2B offers with salary ranges) via the offers embedded
+  in its server-rendered pages plus the offer page's JSON-LD (never the robots-disallowed
+  `/api/`); and Arc (arc.dev, remote-only, Arc-vetted roles with hourly/annual pay and a
+  per-country eligibility filter) via `__NEXT_DATA__`. Each has `search`/`detail`,
+  `--format json|table|plain`, `--jobage`, offline parsing tests against scrubbed fixtures
+  and live smoke tests gated by `PORTAL_LIVE`. Just Join IT and Arc carry a personal-use-only
+  warning (Arc's terms prohibit scraping). `/scrape` discovers them automatically; the README
+  install loop lists them.
 
 ### Changed
 
@@ -218,6 +228,15 @@ per-file diff commands.
   subshells. The PII scan takes identity terms only from top-level profile keys, never flags
   the `origin` remote owner or terms in the gitignored `.agents/state/pii_allowlist.txt`, and
   pre-commit loads the identity tier only.
+- **Antigravity framework guard now fires for `write_file`/`edit_file` (#35).** Current
+  Antigravity names its file tools `write_file` (`Path`, `Content`, `Overwrite`, `Append`) and
+  `edit_file` (`Path`, `Target`, `Replacement`), but the `operator-mode-framework-guard` matcher
+  in `.agents/hooks.json` listed only the older tool names
+  (`write_to_file|replace_file_content|multi_replace_file_content`), so no file write or edit
+  reached the guard (only `run_command` did). The matcher now covers both generations.
+  `guard_framework.py` reads `Path` explicitly (before, it was only picked up by the `*Path`
+  suffix fallback). The machine-wide hook example in SETUP.md is updated. Pinned by
+  `tests/test_guard_framework.py`.
 - **`/apply` Stop-hook gate no longer fails open on session races or redrafts (#4).**
   `tools/apply_state.py start` records the Claude Code session id
   (`CLAUDE_CODE_SESSION_ID`) and its cwd; otherwise the first stop whose transcript
