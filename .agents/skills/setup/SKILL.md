@@ -258,7 +258,7 @@ Documents cover skills, experience, education, references, and behavioral signal
 - What excites the user in their next role
 - Deal-breakers and must-haves
 - Languages you work in professionally, with proficiency levels (only if not already extracted from `cv/` or `linkedin/` above) - this feeds the Language Gate in `.claude/skills/job-application-assistant/04-job-evaluation.md`, so ask directly rather than skipping it
-- Salary expectations / baseline (optional)
+- Salary expectations / baseline (optional) - written to `CLAUDE.md`'s `### Compensation` fields (`Salary floor (contractor)`, `Salary floor (local, net)`); leave the placeholder when the user gives none, so brief.md says "not set in profile" instead of inventing a floor
 - Commute or location constraints (if not visible from CV)
 - Job search configuration (use the questions from Path C Section 9 below)
 
@@ -336,7 +336,7 @@ If not, ask behavioral questions:
 - Target roles and industries
 - What excites you in work
 - Deal-breakers and must-haves
-- Salary expectations/baseline (optional)
+- Salary expectations/baseline (optional) - written to `CLAUDE.md`'s `### Compensation` fields (`Salary floor (contractor)`, `Salary floor (local, net)`); leave the placeholder when the user gives none, so brief.md says "not set in profile" instead of inventing a floor
 - What environments to avoid
 - Commute/location constraints
 

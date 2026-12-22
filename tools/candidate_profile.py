@@ -10,6 +10,14 @@ current_employers() (CLI: --current-employer [--root DIR]) derives the employer(
 role(s) whose period ends in present/current, for tools/recruiters.py's current-employer
 exclusion (/scrape Step 1d). It never uses the fabricated fallback profile below nor a
 template `[PLACEHOLDER]`: when nothing real is found it returns an empty list and a reason.
+
+Salary floors (contractor and local/net) are read only from the profile: there is no
+built-in default amount. An absent field, an empty one or a template `[PLACEHOLDER]`
+renders as SALARY_NOT_SET ("not set in profile") in the facts dict and brief.md. The
+labels accepted are listed in CONTRACTOR_SALARY_LABEL / LOCAL_SALARY_LABEL; the line may
+be a top-level or an indented sub-bullet. The overlay-resolved CLAUDE.md is read first,
+then the overlay-resolved 01-candidate-profile.md; a floor declared there wins over
+candidate_profile.json, so a stale JSON copy cannot override the profile.
 """
 
 import json
@@ -27,6 +35,54 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 CLAUDE_MD_PATH = ROOT_DIR / "CLAUDE.md"
 PROFILE_MD_PATH = ROOT_DIR / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md"
 CONFIG_JSON_PATH = ROOT_DIR / "candidate_profile.json"
+
+# Rendered wherever a salary floor is expected but the profile declares none.
+SALARY_NOT_SET = "not set in profile"
+
+# Bold-label variants that declare each floor ("- **<label>:** <value>", optionally indented).
+CONTRACTOR_SALARY_LABEL = (
+    r"(?:Salary floor(?:\s*\((?:contractor|remote)[^)]*\))?"
+    r"|Remote-global\s*/\s*Contractor\s*\(USD\)"
+    r"|Salary baseline\s*\(Contractor\s*/\s*USD\))"
+)
+LOCAL_SALARY_LABEL = (
+    r"(?:Salary floor\s*\((?:local|formal|employee)[^)]*\)"
+    r"|Formal\b[^*\n]*"
+    r"|Salary baseline\s*\(Argentina\s*/\s*Net\))"
+)
+_PLACEHOLDER_TOKEN = re.compile(r"\[[^\]]*\]")
+
+
+def clean_salary(value: Any) -> str:
+    """The declared floor, or "" when it is absent, empty or a template placeholder."""
+    text = str(value or "").replace("**", "").strip()
+    if not text or _PLACEHOLDER_TOKEN.search(text):
+        return ""
+    return text
+
+
+def extract_salary(content: str, label: str) -> str:
+    """Value of the first `- **<label>:** value` line (top-level or indented).
+
+    A label line with no inline value takes its indented sub-bullets instead
+    ("Floor: X; Target: Y"). Returns "" when absent or a placeholder."""
+    lines = content.replace("\r\n", "\n").split("\n")
+    head = re.compile(r"^([ \t]*)[-*][ \t]+\*\*" + label + r":?\*\*:?[ \t]*(.*)$", re.IGNORECASE)
+    for i, line in enumerate(lines):
+        m = head.match(line)
+        if not m:
+            continue
+        indent, value = len(m.group(1).expandtabs()), m.group(2)
+        if not value.strip():
+            parts = []
+            for nxt in lines[i + 1:]:
+                sub = re.match(r"^([ \t]*)[-*][ \t]+(.*)$", nxt)
+                if not sub or len(sub.group(1).expandtabs()) <= indent:
+                    break
+                parts.append(sub.group(2).replace("**", "").strip())
+            value = "; ".join(p for p in parts if p)
+        return clean_salary(value)
+    return ""
 
 
 def _force_utf8_output() -> None:
@@ -54,8 +110,8 @@ class CandidateProfile:
         github: str = "",
         notice_period: str = "2 weeks",
         vacations: str = "None scheduled",
-        salary_contractor_usd: str = "USD $3,500-$6,000+/mo",
-        salary_local_net: str = "Competitive local salary",
+        salary_contractor_usd: str = "",
+        salary_local_net: str = "",
         salary_baseline_usd_contractor: str = "",
         salary_baseline_argentina_net: str = "",
         languages: Optional[Dict[str, str]] = None,
@@ -79,8 +135,9 @@ class CandidateProfile:
         self.github = github.strip()
         self.notice_period = notice_period.strip()
         self.vacations = vacations.strip()
-        self.salary_contractor_usd = (salary_baseline_usd_contractor or salary_contractor_usd).strip()
-        self.salary_local_net = (salary_baseline_argentina_net or salary_local_net).strip()
+        # No built-in amount: "" means the profile declares no floor (see SALARY_NOT_SET).
+        self.salary_contractor_usd = clean_salary(salary_baseline_usd_contractor or salary_contractor_usd)
+        self.salary_local_net = clean_salary(salary_baseline_argentina_net or salary_local_net)
         self.languages = languages or {"English": "Professional"}
         self.education = education or []
         self.experience = experience or []
@@ -125,8 +182,8 @@ class CandidateProfile:
             "github": self.github,
             "notice_period": self.notice_period,
             "vacations": self.vacations,
-            "salary_baseline_usd_contractor": self.salary_contractor_usd,
-            "salary_baseline_argentina_net": self.salary_local_net,
+            "salary_baseline_usd_contractor": self.salary_contractor_usd or SALARY_NOT_SET,
+            "salary_baseline_argentina_net": self.salary_local_net or SALARY_NOT_SET,
             "languages": self.languages,
             "education": self.education,
             "experience": self.experience,
@@ -183,17 +240,9 @@ def parse_profile_from_markdown(content: str) -> CandidateProfile:
         if m_gh:
             github = m_gh.group(0)
 
-    # Compensation
-    contractor_sal = _extract_field(
-        content,
-        r"^-\s+\*\*(?:Remote-global\s*/\s*Contractor\s*\(USD\)|Salary baseline\s*\(Contractor\s*/\s*USD\)):\*\*\s*(.+)$",
-        "Min USD $3,500/month",
-    )
-    local_sal = _extract_field(
-        content,
-        r"^-\s+\*\*(?:Formal\s*\(.*?Argentina\)|Salary baseline\s*\(Argentina\s*/\s*Net\)):\*\*\s*(.+)$",
-        "USD $2,300-$2,700/month net",
-    )
+    # Compensation: profile values only, never a built-in amount.
+    contractor_sal = extract_salary(content, CONTRACTOR_SALARY_LABEL)
+    local_sal = extract_salary(content, LOCAL_SALARY_LABEL)
 
     # Technical Skills
     primary_str = _extract_field(content, r"^-\s+\*\*Primary:\*\*\s*(.+)$")
@@ -292,11 +341,42 @@ def parse_profile_from_markdown(content: str) -> CandidateProfile:
     )
 
 
+def profile_salary_floors(base: Path) -> Dict[str, str]:
+    """{"contractor": str, "local": str} declared in the overlay-resolved markdown profile.
+
+    CLAUDE.md is read first; a floor it does not declare is taken from
+    01-candidate-profile.md. "" means neither declares it (or only a placeholder)."""
+    floors = {"contractor": "", "local": ""}
+    labels = {"contractor": CONTRACTOR_SALARY_LABEL, "local": LOCAL_SALARY_LABEL}
+    for path in (_overlay(base / "CLAUDE.md"),
+                 _overlay(base / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md")):
+        if all(floors.values()):
+            break
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for key, label in labels.items():
+            floors[key] = floors[key] or extract_salary(content, label)
+    return floors
+
+
+def _apply_profile_floors(profile: CandidateProfile, base: Path) -> CandidateProfile:
+    """The markdown profile (overlay-resolved) is the source of truth for salary floors:
+    a floor it declares wins over candidate_profile.json; otherwise the loaded value stays."""
+    floors = profile_salary_floors(base)
+    profile.salary_contractor_usd = floors["contractor"] or profile.salary_contractor_usd
+    profile.salary_local_net = floors["local"] or profile.salary_local_net
+    return profile
+
+
 def load_candidate_profile(root: Optional[Path] = None) -> CandidateProfile:
     """Loads candidate profile prioritizing candidate_profile.json, then CLAUDE.md, then 01-candidate-profile.md.
 
     Markdown sources honor the personal overlay: `X.personal` is read instead of
-    `X` when it exists (see tools/personal_overlay.py).
+    `X` when it exists (see tools/personal_overlay.py). Salary floors are the
+    exception to the JSON-first order: a floor declared in the markdown profile
+    wins (see profile_salary_floors), and none is ever invented.
     """
     base = root or ROOT_DIR
 
@@ -306,27 +386,19 @@ def load_candidate_profile(root: Optional[Path] = None) -> CandidateProfile:
         try:
             with open(cfg_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return CandidateProfile(**data)
+            return _apply_profile_floors(CandidateProfile(**data), base)
         except Exception:
             pass
 
-    # 2. CLAUDE.md
-    claude_file = _overlay(base / "CLAUDE.md")
-    if claude_file.is_file():
-        try:
-            content = claude_file.read_text(encoding="utf-8").replace("\r\n", "\n")
-            return parse_profile_from_markdown(content)
-        except Exception:
-            pass
-
-    # 3. 01-candidate-profile.md
-    prof_file = _overlay(base / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md")
-    if prof_file.is_file():
-        try:
-            content = prof_file.read_text(encoding="utf-8").replace("\r\n", "\n")
-            return parse_profile_from_markdown(content)
-        except Exception:
-            pass
+    # 2. CLAUDE.md, 3. 01-candidate-profile.md
+    for path in (_overlay(base / "CLAUDE.md"),
+                 _overlay(base / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md")):
+        if path.is_file():
+            try:
+                content = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+                return _apply_profile_floors(parse_profile_from_markdown(content), base)
+            except Exception:
+                pass
 
     # Default fallback
     return CandidateProfile(
