@@ -67,19 +67,21 @@ describe("end-to-end against a local fixture server", () => {
     const data = { page: "/remote-jobs", props: { pageProps: { arcJobs: [], externalJobs: Array.from({ length: 60 }, (_, i) => card(i)), totalExternalJobCount: 60 } } }
     const html = `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></html>`
     const server = Bun.serve({ port: 0, fetch: () => new Response(html, { headers: { "content-type": "text/html" } }) })
-    const prev = process.env.ARCDEV_BASE_URL
-    process.env.ARCDEV_BASE_URL = `http://localhost:${server.port}`
     try {
       // A slow reader (like a pipe into another program) lets the 64 KiB pipe buffer fill up.
+      // The base URL is passed through an explicit env: a mutated process.env is not inherited.
       const cli = join(import.meta.dir, "../src/cli.ts")
-      const proc = Bun.spawn(["sh", "-c", `bun run "${cli}" search | (sleep 1; cat)`], { stdout: "pipe", stderr: "pipe" })
+      const proc = Bun.spawn(["sh", "-c", `bun run "${cli}" search | (sleep 1; cat)`], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, ARCDEV_BASE_URL: `http://localhost:${server.port}` },
+      })
       const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
       const res = { stdout: stdout.trim(), stderr: stderr.trim(), exitCode }
+      expect(res.stdout).toContain("engineer-59-k000000059")
       expect(res.stdout.length).toBeGreaterThan(70_000)
       expect(parseJSON<Out>(res).results.length).toBe(60)
     } finally {
-      if (prev === undefined) delete process.env.ARCDEV_BASE_URL
-      else process.env.ARCDEV_BASE_URL = prev
       server.stop(true)
     }
   })
