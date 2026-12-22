@@ -191,6 +191,22 @@ per-file diff commands.
 
 ### Fixed
 
+- **`/scrape recruiters` reads vanity-handle activity pages, and an empty page no longer
+  locks automation** (#49). The activity page of a LinkedIn member id
+  (`/in/ACoAA.../recent-activity/all/`) renders empty, and the Following page links only member
+  ids, so every imported recruiter failed and the empty page was treated as a challenge (24 h
+  cooldown). `tools/recruiters.py targets` now gives a member-id entry a `resolve_url`
+  (`/in/<member id>/`, which redirects to the vanity profile) instead of an `activity_url`;
+  `tools/linkedin_read.py` grants it by exact match, and `check-url` stores the vanity handle
+  the redirect landed on (member id kept in `member_id` for dedup; new `recruiters.py
+  set-handle` does it by hand) and allows its activity page for the rest of the run.
+  `check-url --empty` records an empty activity page (`recruiters.py mark-empty`: flagged
+  `needs_resolve`, re-resolved next run) without a cooldown; real `/checkpoint/` pages and
+  `clear --reason challenge` still start it, and the ledger now records the reason. New
+  `linkedin_read.py clear-cooldown [--confirm]` shows the recorded reason and removes a wrongly
+  recorded cooldown, only on the user's explicit instruction. `grant` prints the URL in its
+  original case. `tools/report_issue.py` redacts stored member ids too.
+
 - **brief.md no longer states an invented salary floor** (#43). `tools/candidate_profile.py` and
   `tools/prime_job.py` carried built-in contractor and local salary amounts that replaced the
   profile's value whenever the parser missed it (an indented sub-bullet, a `Formal ...` label

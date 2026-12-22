@@ -128,7 +128,7 @@ class Recruiters(unittest.TestCase):
     def targets(self):
         return json.loads(self.ok(self.tool("targets")).stdout)
 
-    def test_member_id_case_is_preserved_in_handle_and_activity_url(self):
+    def test_member_id_case_is_preserved_in_handle_and_resolve_url(self):
         self.confirm_employer()
         out = json.loads(self.ok(self.tool("add", "--name", "Jane Doe", "--profile-url",
                                            MEMBER_URL + "?miniProfileUrn=x", "--employer",
@@ -136,7 +136,10 @@ class Recruiters(unittest.TestCase):
         self.assertEqual(out["recruiter"]["handle"], MEMBER_ID)
         self.assertEqual(out["recruiter"]["profile_url"], MEMBER_URL)
         targets = self.targets()
-        self.assertEqual([t["activity_url"] for t in targets["targets"]], [MEMBER_ACTIVITY])
+        # #49: a member id's activity page renders empty, so it is resolved first.
+        self.assertEqual([t["activity_url"] for t in targets["targets"]], [None])
+        self.assertEqual([t["resolve_url"] for t in targets["targets"]], [MEMBER_URL])
+        self.assertEqual(targets["needs_resolve"], 1)
         self.assertEqual(targets["needs_reimport"], 0)
         self.assertFalse(self.listed()[MEMBER_ID]["needs_reimport"])
         capture = [{"name": "John Roe", "profile_url": "https://www.linkedin.com/in/ACoAAOther456/"}]
@@ -198,7 +201,7 @@ class Recruiters(unittest.TestCase):
         self.assertEqual((fixed["employer"], fixed["confirmed_on"]), ("Globex Staffing", "2026-11-01"))
         targets = self.targets()
         self.assertEqual(targets["needs_reimport"], 0)
-        self.assertIn(MEMBER_ACTIVITY, [t["activity_url"] for t in targets["targets"]])
+        self.assertIn(MEMBER_URL, [t["resolve_url"] for t in targets["targets"]])
         # A second identical import changes nothing.
         out = json.loads(self.ok(self.tool("import-following", "-", stdin=json.dumps(capture))).stdout)
         self.assertEqual((out["imported"], out["repaired"], out["skipped"]), (0, 0, 1))
@@ -215,18 +218,20 @@ class Recruiters(unittest.TestCase):
         self.assertEqual((rec[0]["employer"], rec[0]["confirmed_on"]), ("Globex Staffing", "2026-11-01"),
                          "a repair keeps the confirmed employer")
 
-    def test_linkedin_read_grants_the_original_case_activity_page(self):
+    def test_linkedin_read_grants_the_original_case_resolve_page(self):
         self.confirm_employer()
         self.ok(self.tool("add", "--name", "Jane Doe", "--profile-url", MEMBER_URL,
                           "--employer", "Globex Staffing"))
         read = str(self.root / "tools" / "linkedin_read.py")
         run = lambda *a: subprocess.run([sys.executable, read, *a], cwd=self.root, capture_output=True,
                                         text=True, env=self.env, timeout=60)
-        started = self.ok(run("start", "--accept-account-risk", "--max-pages", "2"))
-        self.assertIn(MEMBER_ACTIVITY, json.loads(started.stdout)["pages"])
-        self.ok(run("grant", MEMBER_ACTIVITY))
+        started = json.loads(self.ok(run("start", "--accept-account-risk", "--max-pages", "2")).stdout)
+        self.assertIn(MEMBER_URL, started["pages"])
+        self.assertNotIn(MEMBER_ACTIVITY, started["pages"], "the empty member-id activity page (#49)")
+        granted = json.loads(self.ok(run("grant", MEMBER_URL)).stdout)
+        self.assertEqual(granted["granted_url"], MEMBER_URL, "grant prints the original case")
         payload = {"session_id": "s1", "hook_event_name": "PreToolUse",
-                   "tool_name": "mcp__playwright__browser_navigate", "tool_input": {"url": MEMBER_ACTIVITY}}
+                   "tool_name": "mcp__playwright__browser_navigate", "tool_input": {"url": MEMBER_URL}}
         guard = subprocess.run([sys.executable, str(self.root / "tools" / "submit_guard.py")],
                                input=json.dumps(payload), capture_output=True, text=True,
                                env=self.env, timeout=60)
