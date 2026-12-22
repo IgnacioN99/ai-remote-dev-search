@@ -113,7 +113,7 @@ Only after yes, run `python3 tools/linkedin_read.py start --accept-account-risk 
 
 1. `python3 tools/linkedin_read.py grant <activity URL>` (it waits out the pacing; exit 4 means the page cap is reached, so stop reading; exit 5 means the previous page was not reported).
 2. One navigation with `mcp__playwright__browser_navigate` to exactly that URL.
-3. Read with snapshot, screenshot and wait tools only (`mcp__playwright__browser_snapshot`, `mcp__playwright__browser_take_screenshot`, `mcp__playwright__browser_wait_for`).
+3. Read with snapshot, screenshot and wait tools only (`mcp__playwright__browser_snapshot`, `mcp__playwright__browser_take_screenshot`, `mcp__playwright__browser_wait_for`). To load more of an infinite-scroll page (the Following list, an activity feed), scroll with `mcp__playwright__browser_mouse_wheel` (`deltaX` 0, `deltaY` up to 3000; it needs `--caps=vision` in `.mcp.json`), wait, and snapshot again; the guard allows at most 30 scrolls per loaded page, so stop when the posts are older than this run needs or a scroll is denied.
 4. Report the URL the page actually landed on: `python3 tools/linkedin_read.py check-url <landed URL>`.
 
 **Stop immediately** and continue in the manual tier, never retrying, when:

@@ -191,6 +191,18 @@ per-file diff commands.
 
 ### Fixed
 
+- **`/scrape recruiters` can scroll long LinkedIn pages in the read-only tier** (#45). The
+  playwright MCP server now starts with `--caps=vision` (`.mcp.json`, regenerated
+  `.agents/mcp_config.json`; verified against `@playwright/mcp@0.0.83`'s `tools/list`), which
+  adds `browser_mouse_wheel`. While the LinkedIn-read marker is active, `tools/submit_guard.py`
+  allows it only as a vertical scroll (`deltaX` 0 or absent, 0 < |`deltaY`| <= 3000) on a
+  loaded page, at most 30 per page, counted in the marker's `scrolls_on_page` (reset when the
+  next grant is used), in Claude Code and Antigravity. The other vision tools are guarded:
+  `browser_mouse_click_xy`, `browser_mouse_drag_xy`, `browser_mouse_down` and `browser_mouse_up`
+  are always denied (a coordinate click carries no label, so it could press Submit during an
+  `/apply` fill), and `browser_mouse_move_xy` is denied in the read-only tier. Restart the
+  session (or reload MCP servers in Antigravity) to pick up the new flag. Pinned by
+  `tests/test_submit_guard_linkedin_read.py` and `tests/test_linkedin_read_hook_parity.py`.
 - **Post leads and recruiter privacy.** `/apply` Step 1 classifies by host plus path: on
   linkedin.com only `/jobs/view/<id>` is a portal posting, and a `/posts/` or `/feed/update/`
   URL is labelled `recruiter post (unverified posting)`. `tools/report_issue.py` redacts

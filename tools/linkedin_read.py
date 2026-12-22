@@ -24,6 +24,7 @@ only reads, so the tier starts only after the user's explicit yes for this run
 While the marker is active, tools/submit_guard.py turns the browser MCP servers read-only
 (snapshot, text, screenshot, scroll and wait tools; no clicks, typing, camofox, browser
 state export, or navigation other than the granted page) in Claude Code and Antigravity.
+Playwright scrolls only with browser_mouse_wheel, vertically and bounded (scroll_refusal()).
 
 `start` also refuses while the current employer is unconfirmed (tools/recruiters.py
 employer) and builds the allowed list from `recruiters.py targets`: recruiters at the
@@ -65,6 +66,13 @@ TTL_DEFAULT_MINUTES = 30
 TTL_MAX_MINUTES = 60
 PACE_SECONDS = 12
 COOLDOWN_HOURS = 24
+# Scrolling a loaded page (infinite-scroll lists and feeds): the guard allows only
+# playwright's browser_mouse_wheel (enabled by --caps=vision in .mcp.json), vertical only,
+# at most MAX_SCROLL_DELTA pixels per call and MAX_SCROLLS_PER_PAGE calls per loaded page.
+# The guard counts them in the marker's `scrolls_on_page` and resets it when a grant is used.
+SCROLL_TOOL = "browser_mouse_wheel"
+MAX_SCROLL_DELTA = 3000
+MAX_SCROLLS_PER_PAGE = 30
 PROBE_URL = "https://example.com/?linkedin-read-probe"
 
 # URL shapes and how each was verified (2026-12-10).
@@ -164,6 +172,44 @@ def challenge_kind(url) -> Optional[str]:
     if path.startswith(CHALLENGE_PATTERNS["path_prefixes"]) or \
             any(marker in query for marker in CHALLENGE_PATTERNS["query_markers"]):
         return "login"
+    return None
+
+
+def _scroll_delta(value) -> Optional[float]:
+    """A finite number (int/float, or a plain numeric string as an Antigravity argument may
+    arrive); bool, NaN, inf and anything else -> None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        if not re.fullmatch(r"\s*-?\d+(?:\.\d+)?\s*", value):
+            return None
+        value = float(value)
+    if not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if value == value and abs(value) != float("inf") else None
+
+
+def scroll_refusal(args, marker) -> Optional[str]:
+    """Why a browser_mouse_wheel call is not allowed in the read-only tier, or None when it
+    is. Pure: tools/submit_guard.py records the scroll in the marker itself."""
+    if not isinstance(args, dict) or not isinstance(marker, dict):
+        return "the scroll call cannot be read"
+    extra = sorted(str(k) for k in args if k not in ("deltaX", "deltaY"))
+    if extra:
+        return f"scroll accepts only deltaX and deltaY (got {', '.join(extra)})"
+    if "deltaX" in args:
+        dx = _scroll_delta(args["deltaX"])
+        if dx is None or dx != 0:
+            return "only vertical scrolling is allowed (deltaX must be 0 or absent)"
+    dy = _scroll_delta(args.get("deltaY"))
+    if dy is None or dy == 0 or abs(dy) > MAX_SCROLL_DELTA:
+        return f"deltaY must be a non-zero number of at most {MAX_SCROLL_DELTA} pixels either way"
+    if int(marker.get("pages_loaded") or 0) < 1:
+        return "no granted page has been loaded yet"
+    if int(marker.get("scrolls_on_page") or 0) >= MAX_SCROLLS_PER_PAGE:
+        return (f"scroll cap reached for this page ({MAX_SCROLLS_PER_PAGE} scrolls); report it "
+                "with check-url and grant the next page")
     return None
 
 
@@ -278,7 +324,7 @@ def cmd_start(args) -> int:
     marker = {"version": 1, "started_at": started.isoformat(),
               "expires_at": (started + datetime.timedelta(minutes=args.ttl_minutes)).isoformat(),
               "max_pages": args.max_pages, "pages_granted": 0, "pages_loaded": 0, "pages_reported": 0,
-              "granted_url": None, "allowed": allowed, "last_grant_at": None}
+              "granted_url": None, "allowed": allowed, "last_grant_at": None, "scrolls_on_page": 0}
     _write_json(MARKER, marker)
     _emit({"status": "started", "expires_at": marker["expires_at"], "max_pages": args.max_pages,
            "pages": pages, "probe_url": PROBE_URL,

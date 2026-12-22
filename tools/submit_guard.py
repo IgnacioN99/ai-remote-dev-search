@@ -46,7 +46,11 @@ session is inactive for Antigravity conversations, as for any other session. Rep
 $SUBMIT_GUARD_ROOT when set (tests), else this script's parent's parent.
 
 Always on, fill or not: a click whose label or selector names a submit, and a script that
-submits a form, are denied. The user clicks Submit.
+submits a form, are denied. The user clicks Submit. Playwright's coordinate tools
+(--caps=vision: browser_mouse_click_xy, _drag_xy, _down, _up; COORD_TOOLS) are denied
+always: a click at x/y carries no label the guard could check, and any label sent with it
+is ignored by the server. browser_mouse_move_xy and browser_mouse_wheel cannot press
+anything and are left alone outside the read-only mode.
 
 Read-only LinkedIn mode (/scrape Step 1d): while <root>/.agents/state/linkedin_read.json
 (written by tools/linkedin_read.py start) is active - present, readable and not expired -
@@ -56,7 +60,11 @@ is denied; a tool the guard cannot resolve is denied (`linkedin-read: unresolved
 closed); browser-state and launch arguments (STATE_ARGS) are denied; a navigation passes
 only to the marker's granted_url, and the guard then consumes the grant (granted_url ->
 null, pages_loaded + 1, last_loaded_url) - if that write fails the call is denied; the
-READ_TOOLS pass; every other tool (click, type, key, script, select, upload, tabs, ...) is
+READ_TOOLS pass; playwright's browser_mouse_wheel passes only as a bounded vertical
+scroll on a loaded page (linkedin_read.scroll_refusal(): deltaX 0 or absent, 0 < |deltaY| <=
+3000, at most 30 per loaded page), and the guard then counts it in the marker
+(scrolls_on_page + 1, reset to 0 when a grant is consumed) - if that write fails the call
+is denied; every other tool (click, type, key, script, select, upload, tabs, ...) is
 denied on every host, because an element ref carries no host the hook could scope to. A
 marker that is present but unreadable denies every browser call. The marker is
 workspace-wide (no session scoping). A read-only deny wins; otherwise the decision above
@@ -91,6 +99,10 @@ WEAK = re.compile(_L + r"(?:apply|finish|complete|confirm)" + _R, re.IGNORECASE)
 BARE_REF = re.compile(r"^@?[A-Za-z]{0,3}\d+(?:[A-Za-z]{1,3}\d+)*$")
 
 CLICK_TOOLS = {"browser_click", "agent_browser_click", "camofox_click"}
+# playwright --caps=vision: press the mouse at coordinates. No label the guard can check.
+COORD_TOOLS = {"browser_mouse_click_xy", "browser_mouse_drag_xy", "browser_mouse_down",
+               "browser_mouse_up"}
+SCROLL_TOOL = "browser_mouse_wheel"  # also linkedin_read.SCROLL_TOOL
 SCRIPT_TOOLS = {  # tool -> keys that carry the script text
     "browser_evaluate": ("function",),
     "browser_run_code_unsafe": ("code",),
@@ -117,7 +129,7 @@ DENY_KNOWN = {
     "browser_navigate_back", "browser_tabs", "browser_select_option", "browser_file_upload",
     "browser_fill_form", "browser_drag", "browser_drop", "browser_hover", "browser_handle_dialog",
     "browser_network_requests", "browser_network_request", "browser_console_messages",
-    "browser_resize", "browser_emulate_media", "browser_find",
+    "browser_resize", "browser_emulate_media", "browser_find", "browser_mouse_move_xy",
     "agent_browser_fill", "agent_browser_select", "agent_browser_check", "agent_browser_uncheck",
     "agent_browser_back", "agent_browser_forward", "agent_browser_reload", "agent_browser_tab_new",
     "agent_browser_tab_switch", "agent_browser_tab_close", "agent_browser_flow_list",
@@ -164,6 +176,11 @@ def decide(tool_name: str, tool_input: dict, filling: bool) -> Optional[tuple]:
     short = tool_name.split("__")[-1] if tool_name.startswith("mcp__") else None
     if short is None:
         return None
+
+    if short in COORD_TOOLS:
+        return ("deny", "coordinate mouse clicks, drags and button presses carry no label, so "
+                        "they cannot be shown not to press Submit. Click by element ref with "
+                        "its accessible name instead.")
 
     if short in CLICK_TOOLS:
         label = " ".join(_text(tool_input.get(k)) for k in ("element", "expected_accessible_name")).strip()
@@ -240,8 +257,9 @@ MCP_DISPATCH = "call_mcp_tool"
 # Every short tool name decide() or the read-only mode acts on, longest first so that
 # `..._agent_browser_click` resolves to agent_browser_click, never to playwright's
 # browser_click.
-GUARDED_TOOLS = sorted(CLICK_TOOLS | set(SCRIPT_TOOLS) | TYPE_TOOLS | KEY_TOOLS
-                       | {"agent_browser_flow_run"} | READ_TOOLS | NAV_TOOLS | DENY_KNOWN,
+GUARDED_TOOLS = sorted(CLICK_TOOLS | COORD_TOOLS | set(SCRIPT_TOOLS) | TYPE_TOOLS | KEY_TOOLS
+                       | {"agent_browser_flow_run", SCROLL_TOOL} | READ_TOOLS | NAV_TOOLS
+                       | DENY_KNOWN,
                        key=len, reverse=True)
 BOOL_KEYS = ("submit", "pressEnter")  # flags decide() tests with `is True`
 
@@ -399,7 +417,8 @@ def is_browser_call(payload: dict) -> Optional[tuple]:
 
 
 def linkedin_read_check(server: Optional[str], tool: str, args: dict, root: Path) -> tuple:
-    """(decision or None, URL whose grant to consume or None) for one browser call."""
+    """(decision or None, effect or None) for one browser call. The effect is what to record
+    in the marker once the call is allowed: ("grant", url) or ("scroll", None)."""
     state, marker = linkedin_read_state(root)
     if state == "inactive":
         return None, None
@@ -408,9 +427,9 @@ def linkedin_read_check(server: Optional[str], tool: str, args: dict, root: Path
                              "tools/linkedin_read.py clear"), None
     try:
         try:  # run as a script (tools/ on sys.path) or imported as tools.submit_guard
-            from linkedin_read import canonical_url
+            from linkedin_read import canonical_url, scroll_refusal
         except ImportError:  # pragma: no cover - import-path variant
-            from tools.linkedin_read import canonical_url
+            from tools.linkedin_read import canonical_url, scroll_refusal
     except Exception as exc:  # fail closed: the grant cannot be checked
         return ("deny", RO + f"cannot load tools/linkedin_read.py ({type(exc).__name__}); "
                              "every browser call is denied while the marker exists"), None
@@ -431,26 +450,44 @@ def linkedin_read_check(server: Optional[str], tool: str, args: dict, root: Path
         canon = canonical_url(url) if isinstance(url, str) else None
         granted = marker.get("granted_url")
         if canon is not None and granted and canon == granted:
-            return None, canon
+            return None, ("grant", canon)
         return ("deny", RO + "navigation is allowed only to the page granted by python3 "
                              "tools/linkedin_read.py grant <url>, once."), None
     if short in READ_TOOLS:
         return None, None
+    if short == SCROLL_TOOL:
+        try:
+            why = scroll_refusal(args, marker)
+        except Exception as exc:  # a malformed counter: fail closed
+            why = f"the scroll count cannot be read ({type(exc).__name__})"
+        if why:
+            return ("deny", RO + f"scroll refused: {why}."), None
+        return None, ("scroll", None)
     return ("deny", RO + "read-only mode allows only snapshot, text, screenshot, scroll and wait "
                          "tools; no clicks, typing, keys, scripts, uploads or tabs."), None
 
 
-def consume_grant(root: Path, url: str) -> bool:
-    """Atomically mark the granted page as loaded. False when the write failed."""
+def record_effect(root: Path, effect: tuple) -> bool:
+    """Atomically record an allowed call in the marker: ("grant", url) marks the granted page
+    as loaded and resets the page's scroll count; ("scroll", None) counts one scroll. False
+    when the write failed or the marker no longer matches."""
     import tempfile
 
+    kind, url = effect
     path = root / LINKEDIN_READ_REL
     try:
         state, marker = linkedin_read_state(root)
-        if state != "active" or marker.get("granted_url") != url:
+        if state != "active":
             return False
-        marker.update(granted_url=None, pages_loaded=int(marker.get("pages_loaded") or 0) + 1,
-                      last_loaded_url=url)
+        if kind == "grant":
+            if marker.get("granted_url") != url:
+                return False
+            marker.update(granted_url=None, pages_loaded=int(marker.get("pages_loaded") or 0) + 1,
+                          last_loaded_url=url, scrolls_on_page=0)
+        elif kind == "scroll":
+            marker["scrolls_on_page"] = int(marker.get("scrolls_on_page") or 0) + 1
+        else:
+            return False
         fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -469,15 +506,17 @@ def consume_grant(root: Path, url: str) -> bool:
 
 
 def with_linkedin_read(master, ro: tuple, root: Path) -> Optional[tuple]:
-    """A read-only deny wins; otherwise the master decision, after consuming a used grant."""
-    ro_decision, consume = ro
+    """A read-only deny wins; otherwise the master decision, after recording the allowed call
+    (a used grant or a scroll) in the marker."""
+    ro_decision, effect = ro
     if ro_decision is not None and ro_decision[0] == "deny":
         return ro_decision
     decision = master()
-    if consume and (decision is None or decision[0] != "deny"):
-        if not consume_grant(root, consume):
-            return ("deny", RO + "could not record the granted page in the LinkedIn-read marker; "
-                                 "refusing the navigation.")
+    if effect and (decision is None or decision[0] != "deny"):
+        if not record_effect(root, effect):
+            what = "the granted page" if effect[0] == "grant" else "the scroll"
+            return ("deny", RO + f"could not record {what} in the LinkedIn-read marker; "
+                                 "refusing the call.")
     return decision
 
 
@@ -494,7 +533,7 @@ def decide_antigravity(payload: dict) -> Optional[tuple]:
         return _stricter(decide(tool_name, decoded, filling), decide(raw_name, raw, filling))
 
     # The read-only check runs once per call, on the decoded reading, so a grant is
-    # consumed at most once.
+    # consumed (or a scroll counted) at most once.
     browser = is_browser_call(payload)
     if browser is None:
         return master()
