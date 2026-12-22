@@ -11,8 +11,11 @@ Claude Code (.claude/settings.json, matcher Edit|Write|MultiEdit|NotebookEdit|Ba
   other  no output, exit 0 (the normal permission flow decides)
 
 Google Antigravity (.agents/hooks.json, `--antigravity`, matcher
-write_to_file|replace_file_content|multi_replace_file_content):
-  stdin  {"toolCall": {"name", "args": {"TargetFile", ...}}, "workspacePaths": [...], ...}
+write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content):
+  stdin  {"toolCall": {"name", "args": {"Path"|"TargetFile", ...}}, "workspacePaths": [...], ...}
+         current tools: write_file {Path, Content, Overwrite, Append} and edit_file {Path,
+         Target, Replacement} (https://antigravity.google/docs/hooks); older versions used
+         write_to_file / replace_file_content / multi_replace_file_content {TargetFile, ...}.
          (arg values may arrive JSON-encoded, e.g. '"/path"')
   stdout {"decision": "deny"|"ask", "reason": "..."}; ALWAYS exit 0. "ask" is the neutral
          answer: it keeps Antigravity's own permission flow (and its Always-Allow cache).
@@ -66,7 +69,8 @@ sys.path.insert(0, str(HOOK_ROOT / "tools"))
 
 LOCAL_SETTINGS = ".claude/settings.local.json"
 PORTAL_SKILL = re.compile(r"^\.agents/skills/[^/]+/SKILL\.md$")
-ANTIGRAVITY_FILE_KEYS = ("TargetFile", "targetFile", "AbsolutePath", "FilePath", "file_path", "path")
+# "Path" is the current write_file/edit_file key; "TargetFile" the legacy one (#35).
+ANTIGRAVITY_FILE_KEYS = ("Path", "TargetFile", "targetFile", "AbsolutePath", "FilePath", "file_path", "path")
 
 
 def _decode(value, depth: int = 3):
