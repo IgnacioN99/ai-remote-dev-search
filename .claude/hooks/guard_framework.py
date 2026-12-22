@@ -8,6 +8,7 @@ Claude Code (.claude/settings.json, matcher Edit|Write|MultiEdit|NotebookEdit|Ba
          run_command (below); each obvious target is decided like a file-tool path.
   deny   stdout {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                "permissionDecision": "deny", "permissionDecisionReason": "..."}}, exit 0
+  ask    same shape with "ask" (confirm-only commands, below)
   other  no output, exit 0 (the normal permission flow decides)
 
 Google Antigravity (.agents/hooks.json, `--antigravity`, matcher
@@ -17,8 +18,9 @@ write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_conte
          Target, Replacement} (https://antigravity.google/docs/hooks); older versions used
          write_to_file / replace_file_content / multi_replace_file_content {TargetFile, ...}.
          (arg values may arrive JSON-encoded, e.g. '"/path"')
-  stdout {"decision": "deny"|"ask", "reason": "..."}; ALWAYS exit 0. "ask" is the neutral
-         answer: it keeps Antigravity's own permission flow (and its Always-Allow cache).
+  stdout {"decision": "deny"|"ask"|"force_ask", "reason": "..."}; ALWAYS exit 0. "ask" is the
+         neutral answer: it keeps Antigravity's own permission flow (and its Always-Allow
+         cache); "force_ask" only for the confirm-only commands below.
 
 Antigravity shell commands (matcher run_command, same `--antigravity` command):
   stdin  {"toolCall": {"name": "run_command", "args": {"CommandLine", "Cwd", ...}}, ...}
@@ -52,6 +54,19 @@ Decision (tools/framework_paths.py holds the shared rules):
 
 Fails open (logs to stderr) on internal errors and unparseable shell commands, never on a
 clear deny.
+
+Commands that ALWAYS need the human (any checkout, any mode, Bash and run_command):
+  `linkedin_read.py clear-cooldown --confirm` removes the 24-hour LinkedIn security-check
+  cooldown; only the user may decide that a cooldown was wrong. The job-scraper skill's
+  allowed-tools pre-approves `python3 tools/linkedin_read.py:*`, so this hook forces a prompt:
+  Claude Code gets permissionDecision "ask"; Antigravity gets "force_ask" (not the neutral
+  "ask", which honours a cached Always-Allow grant; same choice as tools/submit_guard.py).
+  Matched per simple command after quote-aware tokenizing, so chains (&&, ;, |), env
+  prefixes, python/python3/./tools/ forms, extra spaces, `--confirm` anywhere after the
+  subcommand and argparse abbreviations (--conf, --c) are caught; `bash -c '...'` / eval
+  strings are scanned too. `clear-cooldown` without --confirm (read-only) and every other
+  subcommand pass unprompted, as do mentions in echo/grep/git/gh text. An unparseable command
+  that mentions all three words asks. A deny from the write rules above still wins.
 """
 
 from __future__ import annotations
@@ -365,6 +380,87 @@ def shell_write_targets(command: str, cwd: str) -> list[str]:
     return targets
 
 
+# --- commands that always need the human's confirmation ----------------------------------
+
+CONFIRM_REASON = (
+    "`linkedin_read.py clear-cooldown --confirm` removes the 24-hour LinkedIn security-check "
+    "cooldown. It always needs your explicit confirmation: approve it only if YOU asked for it "
+    "in this conversation after seeing the recorded reason "
+    "(`python3 tools/linkedin_read.py clear-cooldown` shows it without changing anything)."
+)
+# Command words whose arguments are text, not a command to run (echo, search, commit messages).
+_TEXT_COMMANDS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "gh", "cat", "less",
+                  "head", "tail", "man", "which", "type"}
+_RAW_CONFIRM = re.compile(r"linkedin_read.*clear-cooldown.*--c(?:o(?:n(?:f(?:i(?:r(?:m)?)?)?)?)?)?(?![\w-])",
+                          re.DOTALL)
+
+
+def _is_confirm_flag(word: str) -> bool:
+    """--confirm or an argparse abbreviation of it (--c, --co, ..., also --confirm=x)."""
+    flag = word.split("=", 1)[0]
+    return len(flag) >= 3 and "--confirm".startswith(flag)
+
+
+def _simple_commands(toks: list[str]) -> list[list[str]]:
+    out, cur = [], []
+    for t in toks:
+        if _is_op(t):
+            if cur:
+                out.append(cur)
+            cur = []
+        elif t not in ("{", "}"):
+            cur.append(t)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _argv_clears_cooldown(argv: list[str]) -> bool:
+    while argv and (re.match(r"^[A-Za-z_]\w*=", argv[0]) or os.path.basename(argv[0]) in _WRAPPERS):
+        argv = argv[1:]
+        while argv and argv[0].startswith("-"):
+            argv = argv[1:]
+    if not argv or os.path.basename(argv[0]) in _TEXT_COMMANDS:
+        return False
+    for i, w in enumerate(argv):
+        base = os.path.basename(w.replace("\\", "/"))
+        if base in ("linkedin_read.py", "linkedin_read") and "clear-cooldown" in argv[i + 1:]:
+            after = argv[argv.index("clear-cooldown", i + 1) + 1:]
+            # A variable or command substitution could expand to --confirm: ask.
+            if any(_is_confirm_flag(a) or "$" in a or "`" in a for a in after):
+                return True
+    # Nested command strings: bash -c '...', sh -c, eval '...', python -c "subprocess..."
+    for w in argv[1:]:
+        if "linkedin_read" in w and "clear-cooldown" in w and _needs_confirmation(w, depth=1):
+            return True
+    return False
+
+
+def _needs_confirmation(command: str, depth: int = 0) -> bool:
+    if "clear-cooldown" not in command or "linkedin_read" not in command:
+        return False
+    if depth > 3:
+        return bool(_RAW_CONFIRM.search(command))
+    try:
+        toks = _tokens(command)
+    except ValueError:
+        return bool(_RAW_CONFIRM.search(command))
+    if any(_argv_clears_cooldown(argv) for argv in _simple_commands(toks)):
+        return True
+    if depth and _RAW_CONFIRM.search(command):
+        # A nested string we could not split into commands (python -c "subprocess.run([...])").
+        return True
+    return False
+
+
+def confirmation_reason(command: str) -> str:
+    """Non-empty reason when the shell command must always be confirmed by the human."""
+    try:
+        return CONFIRM_REASON if _needs_confirmation(command) else ""
+    except Exception:  # never fail open on this check: fall back to a plain text test
+        return CONFIRM_REASON if _RAW_CONFIRM.search(command or "") else ""
+
+
 def parse_antigravity_shell(payload: dict) -> tuple[str, str, object]:
     call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
     args = _decode(call.get("args")) or {}
@@ -581,8 +677,11 @@ def main(argv: list[str]) -> int:
     antigravity = "--antigravity" in argv
     only_this_repo = "--only-this-repo" in argv
     record: dict = {"runtime": "antigravity" if antigravity else "claude-code"}
+    raw = ""
+    ask = ""
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        raw = sys.stdin.read()
+        payload = json.loads(raw or "{}")
         if not isinstance(payload, dict):
             raise ValueError("payload is not a JSON object")
         call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
@@ -590,10 +689,12 @@ def main(argv: list[str]) -> int:
         record.update(tool=name, workspacePaths=payload.get("workspacePaths"),
                       conversationId=payload.get("conversationId"), cwd=os.getcwd())
         if antigravity and name in SHELL_TOOLS:
+            ask = confirmation_reason(parse_antigravity_shell(payload)[0])
             decision, reason, targets, base, _ = _decide_shell(payload, only_this_repo)
             record["targets"] = targets
         elif not antigravity and name == "Bash":
             command, base, tool = parse_claude_bash(payload)
+            ask = confirmation_reason(command)
             decision, reason, targets = decide_shell(command, base, tool, only_this_repo)
             record["targets"] = targets
         else:
@@ -607,18 +708,24 @@ def main(argv: list[str]) -> int:
         print(f"guard_framework: internal error, allowing: {exc!r}", file=sys.stderr)
         decision, reason = "allow", ""
         record["error"] = repr(exc)
+        if not ask and _RAW_CONFIRM.search(raw):  # never fail open on the confirm-only commands
+            ask = CONFIRM_REASON
+    if decision != "deny" and ask:
+        decision, reason = "ask", ask
     record["decision"] = decision
     debug_log(record)
     if antigravity:
-        out = {"decision": "deny" if decision == "deny" else "ask"}
+        # "force_ask" ignores a cached Always-Allow grant; "ask" stays the neutral answer.
+        kind = {"deny": "deny", "ask": "force_ask"}.get(decision, "ask")
+        out = {"decision": kind}
         if reason:
             out["reason"] = reason
         print(json.dumps(out))
-    elif decision == "deny":
+    elif decision in ("deny", "ask"):
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
+                "permissionDecision": decision,
                 "permissionDecisionReason": reason,
             }
         }))

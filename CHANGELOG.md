@@ -116,6 +116,16 @@ per-file diff commands.
 
 ### Changed
 
+- **`linkedin_read.py clear-cooldown --confirm` always asks for confirmation**, in Claude Code
+  and Antigravity. The job-scraper skill pre-approves `python3 tools/linkedin_read.py:*`, so
+  only a prose rule kept the agent from removing the 24-hour LinkedIn security-check cooldown
+  on its own. The operator-mode guard (`.claude/hooks/guard_framework.py`, already registered
+  for `Bash` and `run_command`) now answers that command with `ask` (Claude Code) and
+  `force_ask` (Antigravity, ignores cached Always-Allow grants), in any checkout and mode.
+  It matches per simple command: `python`/`python3`, `./tools/...`, env prefixes, chains,
+  `--confirm` abbreviations and `bash -c`/`eval` strings. Other `linkedin_read.py` commands and
+  `clear-cooldown` without `--confirm` stay unprompted. Restart open sessions to load the
+  updated hook. Pinned by `tests/test_guard_framework_confirm.py`.
 - **A programming-language / tech-stack difference is a bounded, honest gap for developer
   roles.** `04-job-evaluation.md` (1.4.0) scores the engineering capabilities a role needs:
   a core language not in the profile costs at most one band, is recorded as an honest gap
