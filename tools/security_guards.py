@@ -194,9 +194,11 @@ ALLOWED_HOOKS: set[str] = {
     # read-only git status and file reads, never blocks the stop, never files an issue,
     # prints only a systemMessage.
     'Stop:python3 "$CLAUDE_PROJECT_DIR"/tools/check_framework_immutable.py --claude-stop',
-    # The browser submit guard (tools/submit_guard.py, /apply Step 7): stdlib Python that
-    # reads only its stdin payload and .agents/state/fill.json, never writes, makes no
-    # network call, and can only ask or deny a browser MCP tool call (never allow one).
+    # The browser submit guard (tools/submit_guard.py, /apply Step 7, /scrape Step 1d): stdlib
+    # Python that reads only its stdin payload, .agents/state/fill.json and
+    # .agents/state/linkedin_read.json, updates linkedin_read.json only to consume a granted
+    # page (the read-only LinkedIn mode), makes no network call, and can only ask or deny a
+    # browser MCP tool call (never allow one).
     'PreToolUse:python3 "$CLAUDE_PROJECT_DIR"/tools/submit_guard.py',
 }
 
@@ -210,8 +212,9 @@ REQUIRED_GUARD_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
 ALLOWED_ANTIGRAVITY_HOOKS: set[str] = {
     # Operator-mode framework guard (file tools and run_command): can only deny or ask.
     "PreToolUse:python3 ../.claude/hooks/guard_framework.py --antigravity",
-    # Submit guard for browser MCP tools (matcher call_mcp_tool|mcp_.*): reads stdin and the
-    # fill marker only, answers allow / deny / force_ask, never writes or talks to the network.
+    # Submit guard for browser MCP tools (matcher call_mcp_tool|mcp_.*): reads stdin, the fill
+    # marker and .agents/state/linkedin_read.json, updates linkedin_read.json only to consume
+    # a granted page, answers allow / deny / force_ask, never talks to the network.
     "PreToolUse:python3 ../tools/submit_guard.py --antigravity",
     # /apply quality gate, see ALLOWED_HOOKS above.
     "Stop:python3 ../.claude/hooks/apply_gate_stop.py --antigravity",

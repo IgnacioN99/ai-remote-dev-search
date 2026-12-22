@@ -78,6 +78,31 @@ per-file diff commands.
   `04-job-evaluation.md` (1.5.0) gains the knockout-risk paragraph; if you keep a
   `04-job-evaluation.md.personal`, merge that paragraph into it. Pinned by
   `tests/test_stack_gap_brief_angles.py` and `tests/test_stack_gap_knockout_*.py`.
+- **`/scrape recruiters`: hiring posts by the LinkedIn recruiters you follow** (Step 1d), on
+  demand only and never for recruiters at your current employer. `tools/recruiters.py` keeps
+  the list in the gitignored `.agents/state/followed_recruiters.json` (added by hand or from a
+  Following-page capture, each recruiter's employer confirmed by you, stale after 180 days);
+  `tools/candidate_profile.py --current-employer` derives the current employer from your
+  profile (never from the fabricated fallback or a placeholder) and `recruiters.py employer`
+  asks you to confirm it before `targets` and `check-lead` exclude it. The main tier is an
+  opt-in read-only browser session: `tools/linkedin_read.py` writes a per-run marker only
+  after `--accept-account-risk` (LinkedIn can restrict an account for automated activity even
+  when the agent only reads), with a hard page cap (at most 25), one granted page at a time,
+  at least 12 seconds between pages, a report of every landed URL, and an immediate stop on
+  any challenge, login or authwall page (24-hour cooldown after a security check). The manual
+  tier (printed links, pasted posts) is the fallback. Unresolved posts are stored as `lead`
+  entries (`source: post`, `source_url`, `recruiter` id), keyed by `tools/job_key.py
+  --post-id`, never ranked (`rank_state.py candidates --all` skips them), and shown in their
+  own table. Pinned by `tests/test_linkedin_read_marker.py`, `tests/test_recruiters_list.py`,
+  `tests/test_current_employer_exclusion.py`, `tests/test_scrape_followed_recruiters_step.py`,
+  `tests/test_job_key_post_leads.py` and `tests/test_post_lead_trust_bar.py`.
+- **Read-only LinkedIn mode in the submit guard, in Claude Code and Antigravity.** While the
+  LinkedIn-read marker is active (at most 60 minutes), `tools/submit_guard.py` lets only
+  snapshot, text, screenshot, scroll and wait tools and the single granted navigation through
+  (and consumes the grant), and denies camofox, browser-state options and every interacting
+  tool on every site; an unresolvable Antigravity browser call or an unreadable marker fails
+  closed. No new hook registration: both runtimes already run the guard. Pinned by
+  `tests/test_submit_guard_linkedin_read.py` and `tests/test_linkedin_read_hook_parity.py`.
 - **Three portal search skills: `rubyonrails-search`, `justjoinit-search`, `arcdev-search`.**
   The Rails Job Board (jobs.rubyonrails.org) via its public `jobs.json` feed; Just Join IT
   (justjoin.it, Polish IT board, remote/B2B offers with salary ranges) via the offers embedded
@@ -165,6 +190,16 @@ per-file diff commands.
   `framework-dev`.
 
 ### Fixed
+
+- **Post leads and recruiter privacy.** `/apply` Step 1 classifies by host plus path: on
+  linkedin.com only `/jobs/view/<id>` is a portal posting, and a `/posts/` or `/feed/update/`
+  URL is labelled `recruiter post (unverified posting)`. `tools/report_issue.py` redacts
+  LinkedIn post, feed and company URLs and the names and handles in the followed-recruiter
+  list. `tools/check_consistency.py --fix` no longer copies a tracker status onto a seen entry
+  with an empty title. `.agents/rules/operator-mode.md` names the `job_scraper/` files that are
+  really gitignored instead of the whole directory. Pinned by
+  `tests/test_report_issue_recruiter_privacy.py`, `tests/test_check_consistency_titleless_leads.py`
+  and `tests/test_operator_mode_gitignored_paths.py`.
 
 - **Submit guard now protects Google Antigravity sessions (#33).** `tools/submit_guard.py
   --antigravity` reads Antigravity's PreToolUse payload (`toolCall.name`/`args`,

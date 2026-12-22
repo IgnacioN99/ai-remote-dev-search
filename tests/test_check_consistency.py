@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.check_consistency import (  # noqa: E402
     audit_consistency,
+    find_matching_seen_job,
     has_drift_detected,
     reconcile_drift,
 )
@@ -179,6 +180,22 @@ class CheckConsistencyTests(unittest.TestCase):
             rows = list(csv.DictReader([line for line in f if line.strip()]))
         self.assertEqual(len(rows), 2)
         self.assertTrue(any("initech" in r["company"].lower() for r in rows))
+
+
+class TitlelessSeenEntries(unittest.TestCase):
+    """S-09: a seen entry with an empty title (a post lead whose role was not stated) never
+    matches a tracker row on company + role; "" is a substring of every role."""
+
+    ROW = {"company": "Acme Corp", "role": "Backend Engineer", "source": "https://jobs.example.com/1"}
+
+    def test_empty_title_does_not_match(self):
+        seen = {"acme-corp_post-7000000000000000001": {"title": "", "company": "Acme Corp", "url": ""}}
+        self.assertIsNone(find_matching_seen_job(self.ROW, "acme-corp_backend-engineer-x", seen))
+
+    def test_titled_entry_still_matches(self):
+        seen = {"acme-corp_backend-engineer": {"title": "Backend Engineer", "company": "Acme Corp", "url": ""}}
+        match = find_matching_seen_job(self.ROW, "acme-corp_backend-engineer-x", seen)
+        self.assertEqual(match[0], "acme-corp_backend-engineer")
 
 
 if __name__ == "__main__":

@@ -29,12 +29,18 @@ no usable key half at all - "securion_" was a real entry, and it would have
 collided with every future non-Latin posting from that company. Those fall back
 to the portal's numeric id from the URL.
 
+A lead taken from a recruiter's LinkedIn post (/scrape Step 1d) may name no company, or
+several roles: `--post-id <post URL or activity id>` keys it on the post instead, so
+company-less posts never collide on "unknown-company_<title>" and the roles of one post
+get distinct keys (see make_post_key).
+
 Usage:
   python3 tools/job_key.py --company "Acme Corp" --title "SOC Analyst (L2)"
+  python3 tools/job_key.py --company "" --title "Data Engineer" --post-id <post URL>
   python3 tools/job_key.py --audit job_scraper/seen_jobs.json
 
 Exit 0 when a key is produced, or when an audit finds nothing. Exit 1 when an
-audit finds violations.
+audit finds violations. Exit 2 on a usage error (including a --post-id with no post id).
 """
 
 import argparse
@@ -104,6 +110,54 @@ def make_key(company: str, title: str, url: str = "") -> str:
     return f"{company_slug}_{title_slug}"
 
 
+# LinkedIn post ids, tried in order. Verified shapes: /feed/update/urn:li:activity:<id>/ and
+# /posts/<handle>_<slug>-activity-<id>-<4 chars> (see tools/linkedin_read.py, item (d)).
+POST_ID_PATTERNS = [
+    re.compile(r"urn:li:activity:(\d+)"),
+    re.compile(r"urn:li:share:(\d+)"),
+    re.compile(r"urn:li:ugcPost:(\d+)"),
+    re.compile(r"-activity-(\d{10,})"),
+    re.compile(r"-ugcPost-(\d{10,})"),
+    re.compile(r"-share-(\d{10,})"),
+]
+_BARE_POST_ID = re.compile(r"^\d{10,}$")
+
+
+def post_id(value: str) -> "str | None":
+    """The numeric post id in a LinkedIn post URL or a bare activity id, or None."""
+    value = str(value or "").strip()
+    if _BARE_POST_ID.match(value):
+        return value
+    for pattern in POST_ID_PATTERNS:
+        match = pattern.search(value)
+        if match:
+            return match.group(1)
+    return None
+
+
+def make_post_key(company: str, title: str, pid: str) -> str:
+    """The key of a lead read from a LinkedIn post (pid from post_id()).
+
+    A named company keeps the normal key (`acme-corp_backend-engineer`), or
+    `<company>_post-<id>` when the post names no role. Without a company the post is
+    the identity: `post-<id>_<role>`, or `post-<id>_untitled`."""
+    company_slug = _cap(slugify(company), COMPANY_MAX)
+    title_slug = _cap(slugify(title), TITLE_MAX)
+    if company_slug:
+        return make_key(company, title) if title_slug else f"{company_slug}_post-{pid}"
+    return f"post-{pid}_{title_slug or 'untitled'}"
+
+
+def expected_key(entry: dict) -> str:
+    """What the current rule keys a seen_jobs.json entry as (post-aware)."""
+    company, title = entry.get("company", "") or "", entry.get("title", "") or ""
+    if entry.get("source") == "post" and entry.get("source_url"):
+        pid = post_id(entry["source_url"])
+        if pid:
+            return make_post_key(company, title, pid)
+    return make_key(company, title, entry.get("url", "") or "")
+
+
 # A canonical key is "<company-slug>_<title-slug>": lowercase alphanumerics and
 # hyphens on either side of exactly one underscore. The underscore is the
 # separator, so it is the one character outside the slug alphabet that belongs.
@@ -142,6 +196,8 @@ def audit(path: Path) -> int:
     malformed = [k for k in seen if not is_canonical(k) and not is_legacy_shape(k)]
     legacy = [k for k in seen if is_legacy_shape(k)]
     by_url: dict[str, list[str]] = {}
+    # Only `url` is compared: post leads keep url "" and their post in source_url, so the
+    # roles of one post are never duplicates.
     for key, entry in seen.items():
         url = (entry.get("url") or "").rstrip("/")
         if url:
@@ -151,7 +207,7 @@ def audit(path: Path) -> int:
     # damage: reported separately so a rename is a choice, never automatic.
     drift = [
         k for k, v in seen.items()
-        if is_canonical(k) and k != make_key(v.get("company", ""), v.get("title", ""), v.get("url", ""))
+        if is_canonical(k) and k != expected_key(v)
     ]
 
     print(json.dumps({
@@ -183,6 +239,8 @@ def main() -> int:
     ap.add_argument("--company")
     ap.add_argument("--title")
     ap.add_argument("--url", default="")
+    ap.add_argument("--post-id", metavar="POST_URL_OR_ID",
+                    help="key a lead read from a LinkedIn post on the post (ignores --url)")
     ap.add_argument("--audit", nargs="?", const=str(STATE), metavar="STATE_JSON")
     args = ap.parse_args()
 
@@ -190,6 +248,12 @@ def main() -> int:
         return audit(Path(args.audit))
     if args.company is None or args.title is None:
         ap.error("give --company and --title, or --audit")
+    if args.post_id is not None:
+        pid = post_id(args.post_id)
+        if pid is None:
+            ap.error(f"--post-id: no LinkedIn post id in {args.post_id!r}")
+        print(make_post_key(args.company, args.title, pid))
+        return 0
     print(make_key(args.company, args.title, args.url))
     return 0
 

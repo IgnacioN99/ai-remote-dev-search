@@ -68,9 +68,9 @@ If the posting specifies a city, add `--city "<City>"` to narrow results. Parse 
 
 ### Source Host Verification (when input is a URL)
 
-Before proceeding to drafting, inspect the posting URL's hostname to verify provenance. Classify the host into one of three categories:
+Before proceeding to drafting, inspect the posting URL's hostname and path to verify provenance. Classify the URL by host plus path into one of four categories:
 
-1. **Installed portal board:** the host matches any configured job portal in `.agents/skills/` (e.g. `jobindex.dk`, `linkedin.com`, `jobnet.dk`, `jobbank.dk`, `jobdanmark.dk`, `freehire.me`, or any portal added by `/add-portal`).
+1. **Installed portal board:** the host matches any configured job portal in `.agents/skills/` (e.g. `jobindex.dk`, `linkedin.com`, `jobnet.dk`, `jobbank.dk`, `jobdanmark.dk`, `freehire.me`, or any portal added by `/add-portal`). On `linkedin.com` (any subdomain) only a posting URL of the form `linkedin.com/jobs/view/<id>` is an installed portal board.
 2. **Known official ATS apex:** the host matches or is a valid subdomain of one of the six standard ATS domains:
    - `greenhouse.io`
    - `lever.co`
@@ -79,11 +79,12 @@ Before proceeding to drafting, inspect the posting URL's hostname to verify prov
    - `smartrecruiters.com`
    - `workable.com`
    *Look-alike parsing:* the host must match the apex exactly or end with `.<apex>`. Look-alike prefix tricks (e.g. `evil-greenhouse.io`), suffix spoofing (e.g. `job-boards.greenhouse.io.evil.com`), userinfo tricks (`https://greenhouse.io@evil.com/`), and unfamiliar subdomains fail closed and must not be classified as an official ATS.
-3. **Neither (Unverified host):** name the host plainly in the evaluation output as unverified (`⚠ Unverified source host: <hostname> - not an installed portal board or known ATS apex`). Alert the user to verify the employer and link legitimacy before committing time and tokens to drafting.
+3. **Recruiter post:** a `linkedin.com/posts/...` or `linkedin.com/feed/update/...` URL (a recruiter's post, e.g. a /scrape Step 1d lead) is not a vetted posting. Label it `recruiter post (unverified posting)` and ask the user for the employer's own posting (careers page or ATS) before drafting; classify that URL instead once given.
+4. **Neither (Unverified host):** name the host plainly in the evaluation output as unverified (`⚠ Unverified source host: <hostname> - not an installed portal board or known ATS apex`). Alert the user to verify the employer and link legitimacy before committing time and tokens to drafting.
 
 Present the evaluation to the user with:
 
-1. **Source host verification** - installed portal board, official ATS, or ⚠ unverified source host (named plainly)
+1. **Source host verification** - installed portal board, official ATS, recruiter post (unverified posting), or ⚠ unverified source host (named plainly)
 2. **Skills match** - which required/preferred skills match vs. gaps
 3. **Experience match** - how work history maps to the role
 4. **Behavioral/culture match** - how behavioral profile fits the role/company culture

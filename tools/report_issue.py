@@ -16,10 +16,12 @@ Target repo:
 Privacy:
   Title and body are sanitized before anything leaves the machine or hits the
   offline queue: emails, phone numbers, URL query strings, LinkedIn handles,
+  LinkedIn post and company URLs (/posts/, /feed/update/, /company/),
   salary/currency amounts, home paths (-> ~, incl. WSL UNC paths), application
   file names, every identity string from the gitignored candidate_profile.json,
-  filled-in CLAUDE.md Identity values, tracker companies/roles and
-  documents/applications/ folder names (read from the main checkout, also
+  filled-in CLAUDE.md Identity values, tracker companies/roles,
+  documents/applications/ folder names and the names and handles of followed
+  recruiters in .agents/state/followed_recruiters.json (read from the main checkout, also
   when run from a linked worktree). Matching is accent-insensitive in both
   directions, treats `_`/`-` as word separators and adds squashed/CamelCase
   forms of multi-word companies. Epoch timestamps and repeated identical
@@ -99,6 +101,8 @@ PROFILE_JSON = DATA_ROOT / "candidate_profile.json"
 CLAUDE_MD = DATA_ROOT / "CLAUDE.md"
 TRACKER_CSV = DATA_ROOT / "job_search_tracker.csv"
 APPLICATIONS_DIR = DATA_ROOT / "documents" / "applications"
+# tools/recruiters.py's gitignored list (/scrape Step 1d): third-party names and handles.
+RECRUITERS_JSON = DATA_ROOT / ".agents" / "state" / "followed_recruiters.json"
 # --body-file may not point into these (as any path segment), nor at a .tex
 # file: an injected instruction could otherwise exfiltrate a CV, cover letter
 # or application notes into a public issue.
@@ -474,6 +478,28 @@ def load_application_terms(applications_dir: Path = APPLICATIONS_DIR) -> List[st
     return terms
 
 
+def load_recruiter_terms(path: Path = RECRUITERS_JSON) -> List[str]:
+    """Each followed recruiter's name and handle (and the handle with hyphens as spaces)
+    from the gitignored tools/recruiters.py list. Missing or unreadable -> []."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    recruiters = data.get("recruiters") if isinstance(data, dict) else None
+    terms: List[str] = []
+    for entry in recruiters if isinstance(recruiters, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if isinstance(name, str) and name.strip():
+            terms.append(name.strip())
+        handle = entry.get("handle")
+        if isinstance(handle, str) and handle.strip():
+            terms.append(handle.strip())
+            terms.append(handle.strip().replace("-", " "))
+    return terms
+
+
 def _sensitive_terms(strings: Iterable[str]) -> List[str]:
     terms = set()
     for raw in strings:
@@ -488,6 +514,10 @@ def _sensitive_terms(strings: Iterable[str]) -> List[str]:
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _URL_QUERY = re.compile(r"(https?://[^\s?#<>\"')]+)[?#][^\s<>\"')]*")
 _SOCIAL = re.compile(r"((?:www\.)?(?:linkedin\.com/in|x\.com|twitter\.com)/)[\w.%-]+", re.I)
+# A LinkedIn post URL names its author and its activity id; a company page its slug.
+# Any linkedin.com host (www or a country subdomain); the URL shape stays.
+_LINKEDIN_POST = re.compile(r"(linkedin\.com/(?:posts|feed/update)/)[^\s<>\"')]+", re.I)
+_LINKEDIN_COMPANY = re.compile(r"(linkedin\.com/company/)[\w.%-]+", re.I)
 _PHONE = re.compile(
     r"(?<![\w.])\+\d[\d\s().-]{6,}\d(?!\w)"
     r"|(?<![\w.])\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}(?![\w-])"
@@ -577,13 +607,15 @@ class Sanitizer:
     @classmethod
     def from_repo(cls, profile_path: Optional[Path] = None, claude_md: Optional[Path] = None,
                   tracker_path: Optional[Path] = None,
-                  applications_dir: Optional[Path] = None) -> "Sanitizer":
+                  applications_dir: Optional[Path] = None,
+                  recruiters_path: Optional[Path] = None) -> "Sanitizer":
         # Defaults resolve at call time (not def time) so tests can redirect them.
         return cls(
             load_profile_strings(profile_path or PROFILE_JSON)
             + load_claude_identity(claude_md or CLAUDE_MD)
             + load_tracker_terms(tracker_path or TRACKER_CSV)
             + load_application_terms(applications_dir or APPLICATIONS_DIR)
+            + load_recruiter_terms(recruiters_path or RECRUITERS_JSON)
         )
 
     def clean(self, text: str) -> str:
@@ -601,6 +633,8 @@ class Sanitizer:
         out = _EMAIL.sub("[email]", out)
         out = _URL_QUERY.sub(r"\1?[query]", out)
         out = _SOCIAL.sub(r"\1[handle]", out)
+        out = _LINKEDIN_POST.sub(r"\1[post]", out)
+        out = _LINKEDIN_COMPANY.sub(r"\1[handle]", out)
         for pattern in self._term_patterns:
             out = pattern.sub(REDACTED, out)
         out = _SALARY_CONTEXT.sub(r"\1\2[amount]", out)
@@ -613,7 +647,7 @@ class Sanitizer:
 
 
 def has_substance(text: str) -> bool:
-    stripped = re.sub(r"\[(?:redacted|email|phone|amount|query|handle)\]", "", text or "")
+    stripped = re.sub(r"\[(?:redacted|email|phone|amount|query|handle|post)\]", "", text or "")
     return bool(re.search(r"\w", stripped))
 
 

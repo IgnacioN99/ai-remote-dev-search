@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""Per-run opt-in marker of the read-only LinkedIn tier (/scrape Step 1d).
+
+    python3 tools/linkedin_read.py start --accept-account-risk [--max-pages N] [--ttl-minutes M] [--following]
+    python3 tools/linkedin_read.py grant <url>        # allow exactly one navigation to <url>
+    python3 tools/linkedin_read.py check-url <url>    # report the URL the page landed on
+    python3 tools/linkedin_read.py status
+    python3 tools/linkedin_read.py clear [--reason done|login|challenge]
+
+LinkedIn can restrict or suspend an account for automated activity even when the agent
+only reads, so the tier starts only after the user's explicit yes for this run
+(`--accept-account-risk`) and is bounded mechanically:
+
+  * an expiring marker (.agents/state/linkedin_read.json, --ttl-minutes 1..60, default 30);
+  * a hard per-run page cap (--max-pages 1..MAX_PAGES_CEILING, default 15);
+  * one granted page at a time: `grant` names the single URL tools/submit_guard.py lets
+    a browser navigate to next, and the guard consumes the grant on that navigation;
+  * a report of every landed URL (`check-url`) before the next grant, and at least
+    PACE_SECONDS between grants (`grant` blocks until they have passed);
+  * an immediate stop on any LinkedIn challenge, login, signup or authwall page: the
+    marker is deleted, and after a /checkpoint/ page (LinkedIn's security verification)
+    no new run starts for COOLDOWN_HOURS (ledger .agents/state/linkedin_read_log.json).
+
+While the marker is active, tools/submit_guard.py turns the browser MCP servers read-only
+(snapshot, text, screenshot, scroll and wait tools; no clicks, typing, camofox, browser
+state export, or navigation other than the granted page) in Claude Code and Antigravity.
+
+`start` also refuses while the current employer is unconfirmed (tools/recruiters.py
+employer) and builds the allowed list from `recruiters.py targets`: recruiters at the
+current employer and unconfirmed recruiters are never in it.
+
+There is deliberately no --repo option: the root is the repository holding this script.
+It writes only the two gitignored files above, atomically. Stdlib only; never touches the
+network or a browser.
+
+Exit codes: 0 ok; 1 check-url found a challenge or an unexpected page; 2 usage or rule
+refusal (risk not accepted, bad cap/ttl, URL not allowed); 3 precondition not met
+(employer unconfirmed, nothing to read, checkpoint cooldown, marker already active, no
+active marker for grant); 4 per-run page cap reached; 5 the previous page has not been
+reported with check-url. Every command prints one JSON object on stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Optional
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE_DIR = ROOT / ".agents" / "state"
+MARKER = STATE_DIR / "linkedin_read.json"
+LEDGER = STATE_DIR / "linkedin_read_log.json"
+
+MAX_PAGES_DEFAULT = 15
+MAX_PAGES_CEILING = 25
+TTL_DEFAULT_MINUTES = 30
+TTL_MAX_MINUTES = 60
+PACE_SECONDS = 12
+COOLDOWN_HOURS = 24
+PROBE_URL = "https://example.com/?linkedin-read-probe"
+
+# URL shapes and how each was verified (2026-12-10).
+# (a) Recruiter activity page /in/<handle>/recent-activity/<tab>/: an anonymous GET of
+#     .../recent-activity/all/ and .../recent-activity/posts/ returned 301 to the profile
+#     (the route exists for logged-out visitors); a web search result listed a public
+#     cz.linkedin.com/in/<handle>/recent-activity/articles/ page; no LinkedIn help page
+#     documents the logged-in URL (help answer a520701 describes only the UI path
+#     'Activity > Show all posts'). Partially verified: `allowed` uses the prefix
+#     /in/<handle>/recent-activity/ (any tab); ACTIVITY_TEMPLATE is the page the skill opens.
+# (b) Following list: help answer a524326 says 'Click the My Network icon ... Click People
+#     I Follow, under Manage my network'; no URL is documented. An anonymous GET of the URL
+#     below redirected to /uas/login?session_redirect=..., but so did a bogus control path,
+#     so the shape is UNVERIFIED. It lives in this one constant; when it does not land on
+#     the list (check-url 'unexpected'), the skill falls back to manual adds.
+# (c) Posts search with the 'Job posts' content type: help answer 154 describes only UI
+#     steps (Jobs dropdown -> Posts -> Content type: Job posts); no URL parameter is
+#     documented and anonymous searches redirect to login. UNVERIFIED, never baked into a
+#     URL, and not part of the automatic tier (the manual tier prints the UI steps).
+# (d) Post URLs: an anonymous GET of a public /feed/update/urn:li:activity:<id>/ returned
+#     200 with a canonical /posts/<handle>_<slug>-activity-<id>-<4 chars> link; help answer
+#     a1340792 describes how that slug is built. Verified (tools/job_key.py reads both).
+# (e) Challenge/login shapes: anonymous probes showed redirects to
+#     /uas/login?session_redirect=... and /signup/cold-join?session_redirect=..., and 200
+#     pages at /authwall, /checkpoint/lg/login and /login; a bare /checkpoint/challenge/
+#     returned 404 (real challenge URLs carry a token, hence the /checkpoint/ prefix);
+#     repeated anonymous requests got HTTP 999 (LinkedIn's block status), which a browser
+#     shows as an error page with an unchanged URL, so the skill treats an empty or error
+#     page as a challenge too (`clear --reason challenge`).
+ACTIVITY_TEMPLATE = "/in/{handle}/recent-activity/all/"
+ACTIVITY_PREFIX = "/in/{handle}/recent-activity/"
+FOLLOWING_URLS = ["https://www.linkedin.com/mynetwork/network-manager/people-follow/following/"]
+# The only place the challenge shapes live: path prefixes on any LinkedIn host, or a
+# session_redirect in the query. Only /checkpoint/ starts the cooldown.
+CHALLENGE_PATTERNS = {
+    "path_prefixes": ("/checkpoint/", "/authwall", "/login", "/uas/", "/signup/", "/m/login"),
+    "query_markers": ("session_redirect",),
+}
+CHECKPOINT_PREFIX = "/checkpoint/"
+
+_LINKEDIN_HOST = re.compile(r"^(?:www\.|[a-z]{2}\.)?linkedin\.com$")
+_ANY_LINKEDIN_HOST = re.compile(r"^(?:[a-z0-9-]+\.)*linkedin\.com$")
+CLEAR_REASONS = ("done", "login", "challenge")
+REFUSE_RISK = ("refused: LinkedIn can restrict or suspend your account for automated activity, "
+               "even when the agent only reads (account restriction risk). Start the read-only "
+               "tier only after the user says yes for this run: rerun with --accept-account-risk.")
+
+
+def _force_utf8_output() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            reconfigure(encoding="utf-8")
+
+
+def now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _parse_time(value) -> Optional[datetime.datetime]:
+    try:
+        when = datetime.datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
+
+
+def canonical_url(url) -> Optional[str]:
+    """'https://www.linkedin.com' + lowercased path with a trailing slash, for an http(s) URL on
+    linkedin.com, www.linkedin.com or a two-letter country subdomain; query and fragment
+    dropped. Anything else -> None. tools/submit_guard.py compares grants with this."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not _LINKEDIN_HOST.match(host):
+        return None
+    path = parts.path.lower() or "/"
+    if not path.endswith("/"):
+        path += "/"
+    return "https://www.linkedin.com" + path
+
+
+def challenge_kind(url) -> Optional[str]:
+    """'checkpoint' or 'login' when the URL is a LinkedIn challenge/login/authwall page."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if not _ANY_LINKEDIN_HOST.match(host):
+        return None
+    path, query = parts.path.lower(), parts.query.lower()
+    if path.startswith(CHECKPOINT_PREFIX):
+        return "checkpoint"
+    if path.startswith(CHALLENGE_PATTERNS["path_prefixes"]) or \
+            any(marker in query for marker in CHALLENGE_PATTERNS["query_markers"]):
+        return "login"
+    return None
+
+
+# --- files ---------------------------------------------------------------------------------
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _delete_marker() -> None:
+    try:
+        MARKER.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def read_marker() -> tuple:
+    """('inactive' | 'broken' | 'active', data or None). Expired -> inactive."""
+    if not MARKER.exists():
+        return "inactive", None
+    try:
+        data = json.loads(MARKER.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "broken", None
+    expires = _parse_time(data.get("expires_at")) if isinstance(data, dict) else None
+    if expires is None:
+        return "broken", None
+    return ("active", data) if expires > now() else ("inactive", None)
+
+
+def _ledger() -> dict:
+    try:
+        data = json.loads(LEDGER.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"last_checkpoint_at": None}
+    return data if isinstance(data, dict) else {"last_checkpoint_at": None}
+
+
+def _record_checkpoint() -> None:
+    _write_json(LEDGER, {"last_checkpoint_at": now().isoformat()})
+
+
+def cooldown_until() -> Optional[datetime.datetime]:
+    last = _parse_time(_ledger().get("last_checkpoint_at"))
+    if last is None:
+        return None
+    until = last + datetime.timedelta(hours=COOLDOWN_HOURS)
+    return until if until > now() else None
+
+
+# --- commands ------------------------------------------------------------------------------
+
+def _emit(obj: dict) -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def _refuse(code: int, message: str, **extra) -> int:
+    _emit(dict({"status": "refused", "error": message}, **extra))
+    print(f"linkedin_read: {message}", file=sys.stderr)
+    return code
+
+
+def cmd_start(args) -> int:
+    if not args.accept_account_risk:
+        return _refuse(2, REFUSE_RISK)
+    if not 1 <= args.max_pages <= MAX_PAGES_CEILING:
+        return _refuse(2, f"--max-pages must be 1..{MAX_PAGES_CEILING}")
+    if not 1 <= args.ttl_minutes <= TTL_MAX_MINUTES:
+        return _refuse(2, f"--ttl-minutes must be 1..{TTL_MAX_MINUTES}")
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import recruiters  # noqa: E402  (S-03/S-07: targets and the employer confirmation)
+
+    data = recruiters.load_state()
+    employer = recruiters.employer_status(data)
+    if employer["needs_confirmation"]:
+        return _refuse(3, "the current employer is not confirmed: run python3 tools/recruiters.py "
+                          "employer and confirm it with the user first", employer=employer)
+    state, _ = read_marker()
+    if state != "inactive":
+        return _refuse(3, f"a LinkedIn-read marker is already {state}: finish that run or run "
+                          "python3 tools/linkedin_read.py clear")
+    until = cooldown_until()
+    if until is not None:
+        return _refuse(3, "LinkedIn showed a security check less than "
+                          f"{COOLDOWN_HOURS} hours ago; no automated reading until "
+                          f"{until.isoformat()} (use the manual tier)",
+                       cooldown_until=until.isoformat())
+    targets = recruiters.compute_targets(data)["targets"]
+    pages = ["https://www.linkedin.com" + ACTIVITY_TEMPLATE.format(handle=t["handle"]) for t in targets]
+    allowed = ["https://www.linkedin.com" + ACTIVITY_PREFIX.format(handle=t["handle"]) for t in targets]
+    if args.following:
+        allowed += [canonical_url(u) for u in FOLLOWING_URLS]
+        pages = [canonical_url(u) for u in FOLLOWING_URLS] + pages
+    if not allowed:
+        return _refuse(3, "nothing to read: no confirmed recruiter outside the current employer "
+                          "(add or confirm recruiters, or pass --following to capture the list)")
+
+    started = now().replace(microsecond=0)
+    marker = {"version": 1, "started_at": started.isoformat(),
+              "expires_at": (started + datetime.timedelta(minutes=args.ttl_minutes)).isoformat(),
+              "max_pages": args.max_pages, "pages_granted": 0, "pages_loaded": 0, "pages_reported": 0,
+              "granted_url": None, "allowed": allowed, "last_grant_at": None}
+    _write_json(MARKER, marker)
+    _emit({"status": "started", "expires_at": marker["expires_at"], "max_pages": args.max_pages,
+           "pages": pages, "probe_url": PROBE_URL,
+           "next": "navigate to probe_url: the guard must deny it (reason contains linkedin-read)"})
+    return 0
+
+
+def cmd_grant(args) -> int:
+    state, marker = read_marker()
+    if state != "active":
+        return _refuse(3, f"no active LinkedIn-read marker ({state}); run start first")
+    canon = canonical_url(args.url)
+    if canon is None or not any(canon.startswith(prefix) for prefix in marker.get("allowed") or []):
+        return _refuse(2, f"not an allowed page for this run: {args.url}")
+    if int(marker.get("pages_granted") or 0) >= int(marker.get("max_pages") or 0):
+        return _refuse(4, f"page cap reached ({marker.get('max_pages')} pages); clear the marker")
+    if int(marker.get("pages_loaded") or 0) != int(marker.get("pages_reported") or 0):
+        return _refuse(5, "report the page the browser landed on first: "
+                          "python3 tools/linkedin_read.py check-url <url>")
+    last = _parse_time(marker.get("last_grant_at"))
+    if last is not None:
+        wait = PACE_SECONDS - (now() - last).total_seconds()
+        if wait > 0:
+            time.sleep(wait)
+    # Re-read after the pause: a check-url challenge may have cleared the marker meanwhile.
+    state, fresh = read_marker()
+    if state != "active":
+        return _refuse(3, f"the LinkedIn-read marker is {state} now; stop")
+    fresh.update(granted_url=canon, pages_granted=int(fresh.get("pages_granted") or 0) + 1,
+                 last_grant_at=now().isoformat())
+    _write_json(MARKER, fresh)
+    _emit({"granted_url": canon, "pages_left": int(fresh["max_pages"]) - fresh["pages_granted"]})
+    return 0
+
+
+def cmd_check_url(args) -> int:
+    kind = challenge_kind(args.url)
+    if kind:
+        _delete_marker()
+        if kind == "checkpoint":
+            _record_checkpoint()
+        _emit({"status": "challenge", "cooldown": kind == "checkpoint", "url": args.url,
+               "next": "stop now; continue in the manual tier" + (
+                   " (a login page: the user logs in by hand in the browser window first)"
+                   if kind == "login" else "")})
+        return 1
+    state, marker = read_marker()
+    if state == "broken":
+        _delete_marker()
+        _emit({"status": "unexpected", "reason": "the marker was unreadable and has been cleared"})
+        return 1
+    if state != "active":
+        _emit({"status": "inactive"})
+        return 0
+    canon = canonical_url(args.url)
+    if canon is None or not any(canon.startswith(prefix) for prefix in marker.get("allowed") or []):
+        _delete_marker()
+        _emit({"status": "unexpected", "url": args.url,
+               "next": "the page is not one this run may read; the marker is cleared. Continue in "
+                       "the manual tier."})
+        return 1
+    marker["pages_reported"] = int(marker.get("pages_loaded") or 0)
+    _write_json(MARKER, marker)
+    _emit({"status": "ok", "pages_left": int(marker.get("max_pages") or 0) - int(marker.get("pages_granted") or 0)})
+    return 0
+
+
+def cmd_status(args) -> int:
+    state, marker = read_marker()
+    until = cooldown_until()
+    out = {"active": state == "active"}
+    if state == "active":
+        out.update(marker)
+    elif state == "broken":
+        out["broken"] = True
+    out["cooldown_until"] = until.isoformat() if until else None
+    _emit(out)
+    return 0
+
+
+def cmd_clear(args) -> int:
+    existed = MARKER.exists()
+    _delete_marker()
+    if args.reason == "challenge":
+        _record_checkpoint()
+    _emit({"status": "cleared", "had_marker": existed, "reason": args.reason,
+           "cooldown": args.reason == "challenge"})
+    return 0
+
+
+def main(argv: Optional[list] = None) -> int:
+    _force_utf8_output()
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start", help="opt in for this run and write the marker")
+    p.add_argument("--accept-account-risk", action="store_true",
+                   help="the user said yes to the account-restriction risk for this run")
+    p.add_argument("--max-pages", type=int, default=MAX_PAGES_DEFAULT)
+    p.add_argument("--ttl-minutes", type=int, default=TTL_DEFAULT_MINUTES)
+    p.add_argument("--following", action="store_true", help="also allow the Following page")
+    p.set_defaults(func=cmd_start)
+    p = sub.add_parser("grant", help="allow exactly one navigation to an allowed page")
+    p.add_argument("url")
+    p.set_defaults(func=cmd_grant)
+    p = sub.add_parser("check-url", help="report the URL the browser landed on")
+    p.add_argument("url")
+    p.set_defaults(func=cmd_check_url)
+    p = sub.add_parser("status", help="marker and cooldown state")
+    p.set_defaults(func=cmd_status)
+    p = sub.add_parser("clear", help="end the run (delete the marker)")
+    p.add_argument("--reason", choices=CLEAR_REASONS, default="done")
+    p.set_defaults(func=cmd_clear)
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
