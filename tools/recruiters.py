@@ -16,6 +16,18 @@ follow" page (`import-following`, employer unconfirmed). The user confirms each
 recruiter's employer (`confirm`); a confirmation older than STALE_DAYS is flagged stale
 for re-confirmation, never dropped.
 
+Handle case: LinkedIn vanity handles (/in/jane-doe/) are case-insensitive, but the opaque
+member ids the Following page links to (/in/ACoAA.../) are case-sensitive, so the stored
+handle, profile_url and activity_url keep the case of the captured URL. Lookup and dedup
+still compare handles case-insensitively (and the id hashes the lowercased handle): a vanity
+handle added twice in different case stays one entry. Two member ids that differ only in
+case are distinct to LinkedIn, but such a collision between two people the user follows is
+negligible, while case-insensitive matching is what lets a re-import repair a legacy entry.
+Entries stored before this rule hold member ids lowercased beyond recovery: `list` flags
+them `needs_reimport` and `targets` skips them (counted, with a message) until the user
+re-runs `import-following` or re-adds the URL, which repairs the entry in place (employer
+and confirmed_on kept).
+
 Current-employer exclusion (the user's rule): `employer` shows the current employer that
 tools/candidate_profile.py derives from the profile (never its fabricated fallback, never
 a placeholder) and needs the user's confirmation (`--confirm`, or `--none` when not
@@ -123,12 +135,26 @@ def canonical_profile(url: str) -> Optional[tuple]:
     segments = [s for s in parts.path.split("/") if s]
     if len(segments) < 2 or segments[0].lower() != "in":
         return None
-    handle = segments[1].lower()
+    handle = segments[1]
     return handle, f"https://www.linkedin.com/in/{handle}/"
 
 
 def recruiter_id(handle: str) -> str:
-    return "r-" + hashlib.sha1(handle.encode("utf-8")).hexdigest()[:8]
+    """Hash of the lowercased handle: stable across case, and equal to the ids stored before
+    handles kept their case, so a repaired entry keeps its id."""
+    return "r-" + hashlib.sha1(handle.lower().encode("utf-8")).hexdigest()[:8]
+
+
+def needs_reimport(handle) -> bool:
+    """A LinkedIn member id (ACoAA...) stored lowercased by an older version: its case, and
+    so its activity page, cannot be recovered; re-import or re-add the profile URL."""
+    handle = str(handle or "")
+    return handle.lower().startswith("acoaa") and handle == handle.lower()
+
+
+REIMPORT_HINT = ("re-run `python3 tools/recruiters.py import-following` from the Following page, "
+                 "or re-add the profile URL with `python3 tools/recruiters.py add`; the entry is "
+                 "repaired in place (employer confirmation kept)")
 
 
 def normalize_company(name: str) -> str:
@@ -187,7 +213,7 @@ def is_current_employer(company: str, data: dict) -> bool:
 def compute_targets(data: Optional[dict] = None) -> dict:
     """This run's recruiters; call only after employer_status() reports no confirmation need."""
     data = load_state() if data is None else data
-    targets, excluded, unconfirmed = [], 0, 0
+    targets, excluded, unconfirmed, reimport = [], 0, 0, 0
     for entry in data["recruiters"]:
         if not entry.get("employer"):
             unconfirmed += 1
@@ -196,10 +222,18 @@ def compute_targets(data: Optional[dict] = None) -> dict:
             excluded += 1
             continue
         handle = entry.get("handle", "")
+        if needs_reimport(handle):
+            reimport += 1
+            continue
         targets.append({"id": entry.get("id"), "handle": handle, "name": entry.get("name"),
                         "activity_url": ACTIVITY_TEMPLATE.format(handle=handle),
                         "stale": _is_stale(entry.get("confirmed_on"))})
-    return {"targets": targets, "excluded_current_employer": excluded, "unconfirmed": unconfirmed}
+    result = {"targets": targets, "excluded_current_employer": excluded, "unconfirmed": unconfirmed,
+              "needs_reimport": reimport}
+    if reimport:
+        result["message"] = (f"{reimport} recruiter(s) skipped: their LinkedIn member id was stored "
+                             f"lowercased and its activity page cannot be opened; {REIMPORT_HINT}.")
+    return result
 
 
 # --- commands ------------------------------------------------------------------------------
@@ -220,6 +254,14 @@ def _new_entry(name: str, handle: str, url: str, employer: Optional[str], via: s
             "added_via": via, "added_on": today().isoformat()}
 
 
+def _repair(entry: dict, handle: str, url: str) -> bool:
+    """Give a needs_reimport entry its original-case handle back; employer data untouched."""
+    if not needs_reimport(entry.get("handle")) or needs_reimport(handle):
+        return False
+    entry["handle"], entry["profile_url"] = handle, url
+    return True
+
+
 def cmd_add(args) -> int:
     canon = canonical_profile(args.profile_url)
     if canon is None:
@@ -230,7 +272,14 @@ def cmd_add(args) -> int:
     data = load_state()
     existing = _find(data, handle)
     if existing:
-        _emit({"status": "already listed", "id": existing["id"], "handle": handle})
+        if _repair(existing, handle, url):
+            if not existing.get("employer") and (args.employer or "").strip():
+                existing["employer"] = args.employer.strip()
+                existing["confirmed_on"] = today().isoformat()
+            save_state(data)
+            _emit({"status": "repaired", "recruiter": existing})
+            return 0
+        _emit({"status": "already listed", "id": existing["id"], "handle": existing.get("handle")})
         return 0
     entry = _new_entry(args.name, handle, url, args.employer, "manual")
     data["recruiters"].append(entry)
@@ -248,18 +297,25 @@ def cmd_import_following(args) -> int:
     if not isinstance(items, list):
         return _fail("the capture must be a JSON array of {\"name\", \"profile_url\"}", 2)
     data = load_state()
-    imported = skipped = 0
+    imported = repaired = skipped = 0
     for item in items:
         name = item.get("name") if isinstance(item, dict) else None
         canon = canonical_profile(item.get("profile_url")) if isinstance(item, dict) else None
-        if not isinstance(name, str) or not name.strip() or canon is None or _find(data, canon[0]):
+        if not isinstance(name, str) or not name.strip() or canon is None:
             skipped += 1
+            continue
+        existing = _find(data, canon[0])
+        if existing is not None:
+            if _repair(existing, canon[0], canon[1]):
+                repaired += 1
+            else:
+                skipped += 1
             continue
         data["recruiters"].append(_new_entry(name, canon[0], canon[1], None, "following-page"))
         imported += 1
-    if imported:
+    if imported or repaired:
         save_state(data)
-    _emit({"imported": imported, "skipped": skipped})
+    _emit({"imported": imported, "repaired": repaired, "skipped": skipped})
     return 0
 
 
@@ -290,10 +346,14 @@ def cmd_remove(args) -> int:
 
 def cmd_list(args) -> int:
     data = load_state()
-    rows = [dict(r, unconfirmed=not r.get("employer"), stale=_is_stale(r.get("confirmed_on")))
+    rows = [dict(r, unconfirmed=not r.get("employer"), stale=_is_stale(r.get("confirmed_on")),
+                 needs_reimport=needs_reimport(r.get("handle")))
             for r in data["recruiters"]]
+    reimport = sum(1 for r in rows if r["needs_reimport"])
+    hint = (f"{reimport} recruiter(s) flagged needs_reimport (member id stored lowercased, "
+            f"activity page unreachable): {REIMPORT_HINT}.") if reimport else None
     if args.json:
-        _emit({"recruiters": rows})
+        _emit(dict({"recruiters": rows}, **({"message": hint} if hint else {})))
         return 0
     if not rows:
         print("No followed recruiters listed. Add one with `recruiters.py add` or import the "
@@ -301,8 +361,11 @@ def cmd_list(args) -> int:
         return 0
     print(f"{'id':<11} {'handle':<32} {'employer':<28} flags")
     for r in rows:
-        flags = ",".join(f for f, on in (("unconfirmed", r["unconfirmed"]), ("stale", r["stale"])) if on)
+        flags = ",".join(f for f, on in (("unconfirmed", r["unconfirmed"]), ("stale", r["stale"]),
+                                          ("needs_reimport", r["needs_reimport"])) if on)
         print(f"{r.get('id', ''):<11} {r.get('handle', ''):<32} {str(r.get('employer') or '-'):<28} {flags}")
+    if hint:
+        print(hint)
     return 0
 
 
@@ -371,7 +434,7 @@ def main(argv: Optional[list] = None) -> int:
     p = sub.add_parser("remove", help="remove a recruiter")
     p.add_argument("recruiter", help="id or handle")
     p.set_defaults(func=cmd_remove)
-    p = sub.add_parser("list", help="list recruiters with unconfirmed/stale flags")
+    p = sub.add_parser("list", help="list recruiters with unconfirmed/stale/needs_reimport flags")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("employer", help="show or confirm the current employer")
