@@ -85,6 +85,13 @@ This repo is a job application workspace. Claude acts as a career advisor and ap
 - [SECTOR_1]: [EXAMPLE_COMPANIES]
 - [SECTOR_2]: [EXAMPLE_COMPANIES]
 
+### Compensation
+- **Salary floor (contractor):** [YOUR_CONTRACTOR_SALARY_FLOOR]
+- **Salary floor (local, net):** [YOUR_LOCAL_SALARY_FLOOR]
+  <!-- Optional. Your minimum acceptable pay with currency and period (e.g. "USD 4,000/month").
+  tools/prime_job.py copies these into brief.md; there is no built-in default, so a missing
+  or [PLACEHOLDER] value shows as "not set in profile". Delete a line that does not apply. -->
+
 ### Deal-breakers
 <!-- Hard constraints on job search. Language requirements are handled separately and
 automatically from your Languages table above - don't duplicate them here. -->

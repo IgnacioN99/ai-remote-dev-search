@@ -312,7 +312,10 @@ def cmd_start(args) -> int:
                        cooldown_until=until.isoformat())
     targets = recruiters.compute_targets(data)["targets"]
     pages = ["https://www.linkedin.com" + ACTIVITY_TEMPLATE.format(handle=t["handle"]) for t in targets]
-    allowed = ["https://www.linkedin.com" + ACTIVITY_PREFIX.format(handle=t["handle"]) for t in targets]
+    # pages keep the handle's case (LinkedIn member ids are case-sensitive); allowed prefixes
+    # are compared with canonical_url(), which lowercases the path, so they are lowercased too.
+    allowed = [canonical_url("https://www.linkedin.com" + ACTIVITY_PREFIX.format(handle=t["handle"]))
+               for t in targets]
     if args.following:
         allowed += [canonical_url(u) for u in FOLLOWING_URLS]
         pages = [canonical_url(u) for u in FOLLOWING_URLS] + pages
