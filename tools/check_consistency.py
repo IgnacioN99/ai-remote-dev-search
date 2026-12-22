@@ -153,14 +153,15 @@ def find_matching_seen_job(
             if linkedin_id in k or linkedin_id in v_url:
                 return k, v
 
-    # 4. Normalized company + role match
+    # 4. Normalized company + role match. An empty seen title (a post lead whose role was
+    # not stated) never matches: "" is a substring of every role.
     row_comp = slugify(row.get("company", ""))
     row_role = slugify(row.get("role", ""))
     for k, v in seen_dict.items():
         v_comp = slugify(v.get("company", ""))
         v_title = slugify(v.get("title", ""))
         if row_comp and row_comp == v_comp:
-            if row_role and (row_role in v_title or v_title in row_role):
+            if row_role and v_title and (row_role in v_title or v_title in row_role):
                 return k, v
 
     return None

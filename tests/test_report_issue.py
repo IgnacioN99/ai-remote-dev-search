@@ -408,6 +408,42 @@ class TrackerAndApplicationTerms(Base):
         self.assertNotIn("Zentrix", s.clean("Zentrix Analytics"))
 
 
+class FollowedRecruiterPrivacy(Base):
+    """S-08: recruiter names/handles from .agents/state/followed_recruiters.json and LinkedIn
+    post/company URLs never reach an issue. Placeholder people only."""
+
+    def setUp(self):
+        super().setUp()
+        self.recruiters = self.tmp / "followed_recruiters.json"
+        self.recruiters.write_text(json.dumps({"version": 1, "recruiters": [
+            {"id": "r-00000000", "name": "Placeholder Person", "handle": "placeholder-person-x",
+             "profile_url": "https://www.linkedin.com/in/placeholder-person-x/"}]}), encoding="utf-8")
+        self.s = report_issue.Sanitizer.from_repo(
+            self.tmp / "none.json", self.tmp / "none.md", self.tmp / "none.csv", self.tmp / "none",
+            self.recruiters)
+
+    def test_recruiter_name_and_handle_redacted(self):
+        clean = self.s.clean("reading Placeholder Person failed (placeholder-person-x, placeholder person x)")
+        self.assertNotIn("Placeholder", clean)
+        self.assertNotIn("placeholder", clean.lower())
+
+    def test_post_feed_and_company_urls_redacted(self):
+        clean = self.s.clean("https://www.linkedin.com/posts/someone_hiring-activity-7000000000000000001-AbCd "
+                             "https://de.linkedin.com/feed/update/urn:li:activity:7000000000000000002/ "
+                             "https://www.linkedin.com/company/some-company-slug/")
+        for leak in ("someone", "7000000000000000001", "7000000000000000002", "some-company-slug"):
+            self.assertNotIn(leak, clean)
+        self.assertIn("linkedin.com/posts/[post]", clean)
+        self.assertIn("linkedin.com/feed/update/[post]", clean)
+        self.assertIn("linkedin.com/company/[handle]", clean)
+
+    def test_missing_or_unreadable_list_is_harmless(self):
+        self.assertEqual(report_issue.load_recruiter_terms(self.tmp / "nope.json"), [])
+        bad = self.tmp / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        self.assertEqual(report_issue.load_recruiter_terms(bad), [])
+
+
 class FileNamesAndBoundaries(Base):
     def test_application_file_names_replaced(self):
         clean = self.sanitizer.clean(

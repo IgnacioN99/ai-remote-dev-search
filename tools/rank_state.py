@@ -145,7 +145,8 @@ def cmd_candidates(args) -> int:
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
-            if status == "skipped":
+            # A post lead (/scrape Step 1d) has no posting to score until it resolves.
+            if status in ("skipped", "lead"):
                 continue
         elif status != "new":
             continue
@@ -397,7 +398,7 @@ def main() -> int:
 
     cand = sub.add_parser("candidates", parents=[common], help="select the entries to score")
     cand.add_argument("--tracker", type=Path, default=TRACKER)
-    cand.add_argument("--all", action="store_true", help="include every non-skipped status")
+    cand.add_argument("--all", action="store_true", help="include every status but skipped and lead")
     cand.add_argument("--focus", help="substring filter over title, company and stored fit notes")
     cand.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="0 for no cap")
     cand.set_defaults(func=cmd_candidates)

@@ -6,6 +6,8 @@ Pins the invariants from the maintainer design in issue #431:
   myworkdayjobs.com (or workday.com), ashbyhq.com, smartrecruiters.com, workable.com.
 - Look-alike attacks (prefixes, suffixes, userinfo tricks) must fail closed.
 - Any other host must be named plainly in the output as unverified.
+- On linkedin.com only /jobs/view/<id> is an installed portal posting; a recruiter post
+  (/posts/..., /feed/update/...) is labelled 'recruiter post (unverified posting)'.
 """
 
 import re
@@ -42,6 +44,7 @@ def classify_posting_host(url_str: str, installed_portals: set[str] = SHIPPED_PO
     Returns (tier, host), where tier is one of:
       - 'installed_portal'
       - 'official_ats'
+      - 'recruiter_post'
       - 'unverified'
     """
     try:
@@ -52,6 +55,15 @@ def classify_posting_host(url_str: str, installed_portals: set[str] = SHIPPED_PO
 
     if not host:
         return "unverified", ""
+
+    # LinkedIn is classified by host plus path: only /jobs/view/<id> is a posting.
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        path = parsed.path.lower()
+        if path.startswith("/jobs/view/"):
+            return "installed_portal", host
+        if path.startswith(("/posts/", "/feed/update/")):
+            return "recruiter_post", host
+        return "unverified", host
 
     # Check installed portal boards (exact match or subdomain match)
     for portal in installed_portals:
@@ -112,6 +124,21 @@ class ApplyHostVerificationSpecTests(unittest.TestCase):
         for url in urls:
             tier, host = classify_posting_host(url)
             self.assertEqual(tier, "installed_portal", f"{url} should classify as installed_portal, got {tier}")
+
+    def test_step1_labels_linkedin_post_urls(self):
+        for needle in ("linkedin.com/jobs/view/", "linkedin.com/posts/", "linkedin.com/feed/update/",
+                       "recruiter post (unverified posting)"):
+            self.assertIn(needle, self.step1_text)
+
+    def test_classifier_labels_linkedin_posts_as_recruiter_posts(self):
+        urls = [
+            "https://www.linkedin.com/posts/jane-doe-example_hiring-activity-7234567890123456789-AbCd",
+            "https://www.linkedin.com/feed/update/urn:li:activity:7234567890123456789/",
+            "https://de.linkedin.com/posts/jane-doe-example_hiring-activity-7234567890123456789-AbCd/",
+        ]
+        for url in urls:
+            tier, _ = classify_posting_host(url)
+            self.assertEqual(tier, "recruiter_post", f"{url} should classify as recruiter_post, got {tier}")
 
     def test_classifier_fails_closed_on_look_alikes_and_unverified_hosts(self):
         suspicious = [

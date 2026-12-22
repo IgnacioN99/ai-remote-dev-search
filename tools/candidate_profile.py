@@ -5,6 +5,11 @@ Loads and extracts structured candidate data from CLAUDE.md,
 01-candidate-profile.md, or an optional candidate_profile.json.
 Provides a technology-agnostic interface for prime_job.py, gate_application.py,
 and multi_scrape_runner.py.
+
+current_employers() (CLI: --current-employer [--root DIR]) derives the employer(s) of the
+role(s) whose period ends in present/current, for tools/recruiters.py's current-employer
+exclusion (/scrape Step 1d). It never uses the fabricated fallback profile below nor a
+template `[PLACEHOLDER]`: when nothing real is found it returns an empty list and a reason.
 """
 
 import json
@@ -133,6 +138,13 @@ class CandidateProfile:
         }
 
 
+# Experience blocks e.g. - **Senior Software Engineer** (2024 - present) - **Tech Innovations Inc.**
+EXPERIENCE_PATTERN = re.compile(
+    r"-\s+\*\*([^\*]+)\*\*\s*\(([^\)]+)\)\s*-\s*\*\*([^\*]+)\*\*(.*?)(?=\n-\s+\*\*|\n###|\n##|\Z)",
+    re.DOTALL,
+)
+
+
 def _extract_field(text: str, pattern: str, default: str = "") -> str:
     m = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
     return m.group(1).strip() if m else default
@@ -204,12 +216,7 @@ def parse_profile_from_markdown(content: str) -> CandidateProfile:
 
     # Experience parse
     experience = []
-    # Match experience blocks e.g. - **Senior Software Engineer** (2024 - present) - **Tech Innovations Inc.**
-    exp_blocks = re.findall(
-        r"-\s+\*\*([^\*]+)\*\*\s*\(([^\)]+)\)\s*-\s*\*\*([^\*]+)\*\*(.*?)(?=\n-\s+\*\*|\n###|\n##|\Z)",
-        content,
-        re.DOTALL,
-    )
+    exp_blocks = EXPERIENCE_PATTERN.findall(content)
     for role_title, period, comp, body in exp_blocks:
         bullets = [b.strip().lstrip("-* ").strip() for b in body.split("\n") if b.strip().startswith(("-", "*"))]
         experience.append({
@@ -333,9 +340,93 @@ def load_candidate_profile(root: Optional[Path] = None) -> CandidateProfile:
     )
 
 
-if __name__ == "__main__":
+# The end of a period ("2023 - present") that means the role is still held.
+PRESENT_TOKENS = {"present", "current", "now", "today", "ongoing", "actual", "actualidad",
+                  "presente", "heute", "nu"}
+_PERIOD_SPLIT = re.compile(r"\s*(?:-|\u2013|\u2014|\bto\b)\s*", re.IGNORECASE)
+
+
+def _period_is_current(period: str) -> bool:
+    end = _PERIOD_SPLIT.split(str(period or "").strip())[-1]
+    return end.strip().strip(".,;:()").casefold() in PRESENT_TOKENS
+
+
+def current_employers(root: Optional[Path] = None) -> Dict[str, Any]:
+    """{"employers": [...], "source": <file relative to root> | None, "reason": str | None}.
+
+    Sources in load_candidate_profile's order: candidate_profile.json's experience
+    entries, then the overlay-resolved CLAUDE.md, then the overlay-resolved
+    01-candidate-profile.md. The first source with at least one non-placeholder
+    experience entry decides. Unlike load_candidate_profile, never falls back to the
+    fabricated default profile; companies containing `[` (template placeholders) are
+    ignored. An empty list always carries a reason."""
+    base = Path(root) if root else ROOT_DIR
+    found_source = placeholders_only = False
+
+    def entries_from_json(path: Path) -> List[tuple]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        items = data.get("experience") if isinstance(data, dict) else None
+        return [(str(e.get("company") or ""), str(e.get("period") or ""))
+                for e in (items if isinstance(items, list) else []) if isinstance(e, dict)]
+
+    def entries_from_markdown(path: Path) -> List[tuple]:
+        content = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        return [(comp, period) for _role, period, comp, _body in EXPERIENCE_PATTERN.findall(content)]
+
+    sources = [(base / "candidate_profile.json", entries_from_json),
+               (_overlay(base / "CLAUDE.md"), entries_from_markdown),
+               (_overlay(base / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md"),
+                entries_from_markdown)]
+    for path, reader in sources:
+        if not path.is_file():
+            continue
+        found_source = True
+        try:
+            entries = reader(path)
+        except (OSError, ValueError):
+            continue
+        real = [(c.strip(), p) for c, p in entries if c.strip() and "[" not in c]
+        if not real:
+            placeholders_only = placeholders_only or bool(entries)
+            continue
+        try:
+            source = path.relative_to(base).as_posix()
+        except ValueError:
+            source = path.name
+        employers: List[str] = []
+        for company, period in real:
+            if _period_is_current(period) and company not in employers:
+                employers.append(company)
+        reason = None if employers else f"no role in {source} whose period ends in present/current"
+        return {"employers": employers, "source": source, "reason": reason}
+    if not found_source:
+        reason = "no profile source (candidate_profile.json, CLAUDE.md or 01-candidate-profile.md)"
+    elif placeholders_only:
+        reason = "the profile holds template placeholders only (fill in Professional Experience)"
+    else:
+        reason = "no experience entry found in the profile"
+    return {"employers": [], "source": None, "reason": reason}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:
+        import argparse
+
+        ap = argparse.ArgumentParser(description="Candidate profile SSOT.")
+        ap.add_argument("--current-employer", action="store_true", required=True,
+                        help="print the derived current employer(s) as JSON")
+        ap.add_argument("--root", type=Path, help="repo root to read (default: this checkout)")
+        args = ap.parse_args(argv)
+        print(json.dumps(current_employers(args.root), ensure_ascii=False))
+        return 0
     profile = load_candidate_profile()
     print(f"Loaded Profile: {profile.name} ({profile.clean_name})")
     print(f"Email: {profile.email} | Phone: {profile.phone}")
     print(f"Primary Skills: {', '.join(profile.primary_skills)}")
     print(f"Employers: {', '.join(profile.employers)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
