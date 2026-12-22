@@ -65,8 +65,9 @@ except Exception:
         "github": "https://github.com/candidate",
         "notice_period": "2 weeks",
         "vacations": "None scheduled",
-        "salary_baseline_usd_contractor": "USD $3,500-$6,000+/month",
-        "salary_baseline_argentina_net": "Competitive local salary",
+        # Never a built-in amount: a floor comes only from the profile.
+        "salary_baseline_usd_contractor": "not set in profile",
+        "salary_baseline_argentina_net": "not set in profile",
         "languages": {
             "English": "Professional Working Proficiency",
             "Spanish": "Working Proficiency",
@@ -526,6 +527,14 @@ def knockout_risk_row(posting_text: str, today: datetime.date) -> str:
     )
 
 
+def _salary_fact(key: str) -> str:
+    """A profile salary floor for the brief; "not set in profile" when the profile has none."""
+    value = str(CANDIDATE_FACTS.get(key) or "").strip()
+    if not value or re.search(r"\[[^\]]*\]", value):
+        return "not set in profile"
+    return value
+
+
 def build_deterministic_brief(
     slug: str,
     metadata: Dict[str, Any],
@@ -579,8 +588,8 @@ def build_deterministic_brief(
     doc.append(f"- **Contact:** {CANDIDATE_FACTS.get('email', '')} | {CANDIDATE_FACTS.get('phone', '')}")
     doc.append(f"- **Authorization:** {CANDIDATE_FACTS['citizenship']}")
     doc.append(f"- **Availability / Notice Period:** {CANDIDATE_FACTS['notice_period']}")
-    doc.append(f"- **Contractor Baseline (USD):** {CANDIDATE_FACTS['salary_baseline_usd_contractor']}")
-    doc.append(f"- **Local Baseline (Net):** {CANDIDATE_FACTS.get('salary_baseline_argentina_net', '')}")
+    doc.append(f"- **Contractor Salary Floor:** {_salary_fact('salary_baseline_usd_contractor')}")
+    doc.append(f"- **Local Salary Floor (Net):** {_salary_fact('salary_baseline_argentina_net')}")
     lang_str = ", ".join(f"{k} ({v})" for k, v in CANDIDATE_FACTS.get("languages", {}).items())
     doc.append(f"- **Languages:** {lang_str}")
     doc.append(f"- **AI Reference Policy:** {CANDIDATE_FACTS['ai_policy']}")

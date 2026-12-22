@@ -191,6 +191,17 @@ per-file diff commands.
 
 ### Fixed
 
+- **brief.md no longer states an invented salary floor** (#43). `tools/candidate_profile.py` and
+  `tools/prime_job.py` carried built-in contractor and local salary amounts that replaced the
+  profile's value whenever the parser missed it (an indented sub-bullet, a `Formal ...` label
+  without the country in parentheses), so the brief's floor drifted from the profile. Floors
+  now come only from the overlay-resolved profile (`CLAUDE.md`, then
+  `01-candidate-profile.md`; a declared floor also wins over `candidate_profile.json`); an
+  absent or `[PLACEHOLDER]` floor renders as "not set in profile". The `CLAUDE.md` template
+  gains a `### Compensation` section with `Salary floor (contractor)` and
+  `Salary floor (local, net)` placeholders, and `/setup` documents where it writes them. The
+  brief's rows are renamed **Contractor Salary Floor** / **Local Salary Floor (Net)**. Pinned
+  by `tests/test_salary_floor_profile.py`.
 - **Post leads and recruiter privacy.** `/apply` Step 1 classifies by host plus path: on
   linkedin.com only `/jobs/view/<id>` is a portal posting, and a `/posts/` or `/feed/update/`
   URL is labelled `recruiter post (unverified posting)`. `tools/report_issue.py` redacts
